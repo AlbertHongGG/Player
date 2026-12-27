@@ -5,28 +5,20 @@ import { useSessionStore } from "../../store/sessionStore";
 import { useUiStore } from "../../store/uiStore";
 import { useHistoryCount } from "../../store/historyStore";
 import { playbackController } from "../../services/PlaybackController";
-import { SidebarActionBar } from "./sidebar/SidebarActionBar";
 import { MediaListView } from "./sidebar/MediaListView";
 import { HistoryListView } from "./sidebar/HistoryListView";
 
 export const PlaylistSidebar: React.FC = () => {
   const session = useSessionStore((s) => s.session);
-  const isLoading = useSessionStore((s) => s.isLoading);
 
   const {
     isSidebarOpen,
     isImmersive,
     sidebarTab,
     setSidebarTab,
-    historyFilterQuery,
-    setHistoryFilterQuery,
   } = useUiStore();
 
   const historyCount = useHistoryCount();
-
-  const handleOpenFile = () => {
-    playbackController.pickAndOpenFile();
-  };
 
   const handleOpenFolder = () => {
     playbackController.pickAndOpenFolder();
@@ -58,8 +50,8 @@ export const PlaylistSidebar: React.FC = () => {
                 : "h-full bg-[#121212] border-l border-white/10 flex flex-col overflow-hidden shrink-0 z-30 select-none"
             }
           >
-            {/* Header: Segmented Tabs & Contextual Action Bar */}
-            <div className="p-3 border-b border-white/5 space-y-2.5 shrink-0 bg-[#0d0d0d]/40">
+            {/* Header: Pure Segmented Tab Switcher */}
+            <div className="p-3 border-b border-white/5 shrink-0 bg-[#0d0d0d]/40">
               <div className="flex items-center p-0.5 bg-[#181818] border border-white/10 rounded-xl">
                 <button
                   type="button"
@@ -103,15 +95,6 @@ export const PlaylistSidebar: React.FC = () => {
                   )}
                 </button>
               </div>
-
-              <SidebarActionBar
-                tab={sidebarTab}
-                isLoading={isLoading}
-                filterValue={historyFilterQuery}
-                onFilterChange={setHistoryFilterQuery}
-                onOpenFile={handleOpenFile}
-                onOpenFolder={handleOpenFolder}
-              />
             </div>
 
             <div className="flex-1 overflow-hidden flex flex-col relative">

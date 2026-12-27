@@ -1,5 +1,5 @@
 import React, { useMemo, useCallback } from "react";
-import { History } from "lucide-react";
+import { History, Search } from "lucide-react";
 import { useHistoryStore, useHistoryIds } from "../../../store/historyStore";
 import { useUiStore } from "../../../store/uiStore";
 import { useNotifyStore } from "../../../store/notifyStore";
@@ -13,6 +13,7 @@ interface HistoryListViewProps {
 
 export const HistoryListView: React.FC<HistoryListViewProps> = ({ onOpenFolder }) => {
   const historyFilterQuery = useUiStore((s) => s.historyFilterQuery);
+  const setHistoryFilterQuery = useUiStore((s) => s.setHistoryFilterQuery);
   const { show } = useNotifyStore();
 
   const historyIds = useHistoryIds();
@@ -59,6 +60,20 @@ export const HistoryListView: React.FC<HistoryListViewProps> = ({ onOpenFolder }
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
+      {/* Cohesive search bar scoped solely to the History tab */}
+      <div className="px-3 pt-3 pb-1 shrink-0">
+        <div className="flex items-center gap-1.5 bg-[#1a1a1a] border border-white/10 rounded-xl px-3 py-1.5 focus-within:border-[#facc15]/50 focus-within:ring-1 focus-within:ring-[#facc15]/30 transition-all">
+          <input
+            type="text"
+            value={historyFilterQuery}
+            onChange={(e) => setHistoryFilterQuery(e.target.value)}
+            placeholder="搜尋歷史資料夾..."
+            className="w-full bg-transparent text-xs text-white placeholder-gray-500 py-0.5 focus:outline-none selection:bg-[#facc15]/30"
+          />
+          <Search size={13} className="text-gray-500 shrink-0" />
+        </div>
+      </div>
+
       <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-2 pb-6">
         {filteredIds.map((id) => (
           <HistoryItemCard

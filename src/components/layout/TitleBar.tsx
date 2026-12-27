@@ -3,11 +3,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WebviewWindow, getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { Minus, Square, X, Maximize, Settings, PanelRightClose, PanelRightOpen, PictureInPicture2 } from "lucide-react";
 import { Tooltip } from "../ui/Tooltip";
+import { ImportMenu } from "../ui/ImportMenu";
 import { useUiStore } from "../../store/uiStore";
 import { useNotifyStore } from "../../store/notifyStore";
 
 export const TitleBar: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(false);
+  const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
   const appWindow = getCurrentWindow();
 
   const {
@@ -21,7 +23,7 @@ export const TitleBar: React.FC = () => {
   } = useUiStore();
   const { show } = useNotifyStore();
 
-  const isVisible = !isImmersive || isNearTop || isTopHovered;
+  const isVisible = !isImmersive || isNearTop || isTopHovered || isImportMenuOpen;
 
   useEffect(() => {
     const checkMaximized = async () => {
@@ -127,6 +129,9 @@ export const TitleBar: React.FC = () => {
           data-tauri-drag-region="false"
           onMouseDown={(e) => e.stopPropagation()}
         >
+          {/* Import Media Menu */}
+          <ImportMenu onOpenChange={setIsImportMenuOpen} />
+
           {/* Immersive Mode Toggle */}
           <Tooltip
             content={isImmersive ? "Exit Immersive Mode (I)" : "Immersive Mode (I)"}
