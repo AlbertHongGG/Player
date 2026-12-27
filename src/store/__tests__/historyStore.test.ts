@@ -1,61 +1,39 @@
-import { useHistoryStore } from "../historyStore.ts";
+import { beforeEach, describe, expect, it } from "vitest";
+import { useHistoryStore } from "../historyStore";
 
-function assertEqual<T>(actual: T, expected: T, message?: string) {
-  if (actual !== expected) {
-    throw new Error(
-      `Assertion failed: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}. ${message || ""}`
-    );
-  }
-}
+describe("historyStore", () => {
+  beforeEach(() => {
+    useHistoryStore.getState().clearAll();
+  });
 
-export function runHistoryStoreTests() {
-  console.log("=== Testing Normalized historyStore & Reference Stability ===");
+  it("maintains referential stability for allIds and updates progress in O(1)", () => {
+    const store = useHistoryStore.getState();
+    store.recordFolderLoaded("C:/Videos/ShowA", "ShowA", 12);
 
-  // Reset store
-  useHistoryStore.getState().clearAll();
-  const initialIds = useHistoryStore.getState().allIds;
-  assertEqual(initialIds.length, 0);
+    const ids1 = useHistoryStore.getState().allIds;
+    const ids2 = useHistoryStore.getState().allIds;
+    expect(ids1).toBe(ids2);
+    expect(ids1).toEqual(["C:/Videos/ShowA"]);
 
-  // 1. Add record
-  useHistoryStore.getState().recordPlaylistLoaded(
-    "https://anime1.me/category/2025%E5%B9%B4%E5%86%AC%E5%AD%A3/%E8%97%A5%E5%B8%AB/",
-    "https://anime1.me/category/2025年冬季/藥師/",
-    "藥師少女的獨語-第二季",
-    "anime1",
-    24
-  );
+    useHistoryStore.getState().updateProgress("C:/Videos/ShowA", "05.mp4", "05", 600, 1440);
+    const record = useHistoryStore.getState().byId["C:/Videos/ShowA"];
+    expect(record.lastItemId).toBe("05.mp4");
+    expect(record.lastItemTitle).toBe("05");
+    expect(record.itemProgressMap["05.mp4"].percentage).toBe(42);
+    expect(record.itemProgressMap["05.mp4"].isCompleted).toBe(false);
+  });
 
-  const idsAfterAdd = useHistoryStore.getState().allIds;
-  assertEqual(idsAfterAdd.length, 1);
-  assertEqual(idsAfterAdd[0], "https://anime1.me/category/2025%E5%B9%B4%E5%86%AC%E5%AD%A3/%E8%97%A5%E5%B8%AB/");
+  it("moves recently played folder to top and removes cleanly", () => {
+    const store = useHistoryStore.getState();
+    store.recordFolderLoaded("C:/Videos/A", "A", 1);
+    store.recordFolderLoaded("C:/Videos/B", "B", 1);
+    expect(useHistoryStore.getState().allIds).toEqual(["C:/Videos/B", "C:/Videos/A"]);
 
-  // 2. Reference Stability Check: reading allIds multiple times MUST return the exact same array reference
-  const read1 = useHistoryStore.getState().allIds;
-  const read2 = useHistoryStore.getState().allIds;
-  if (read1 !== read2) {
-    throw new Error("Reference stability failed: allIds returned different references on consecutive reads!");
-  }
-  console.log("✔ allIds maintains 100% strict referential equality (prev === next)");
+    store.recordItemPlayed("C:/Videos/A", "01.mp4", "01");
+    expect(useHistoryStore.getState().allIds).toEqual(["C:/Videos/A", "C:/Videos/B"]);
 
-  // 3. Update Progress for Episode
-  useHistoryStore.getState().updateProgress(
-    "https://anime1.me/category/2025%E5%B9%B4%E5%86%AC%E5%AD%A3/%E8%97%A5%E5%B8%AB/",
-    "ep5",
-    "第 05 話",
-    600,
-    1440
-  );
-
-  const record = useHistoryStore.getState().byId["https://anime1.me/category/2025%E5%B9%B4%E5%86%AC%E5%AD%A3/%E8%97%A5%E5%B8%AB/"];
-  assertEqual(record.lastEpisodeId, "ep5");
-  assertEqual(record.lastEpisodeTitle, "第 05 話");
-  assertEqual(record.episodeProgressMap["ep5"].percentage, 42);
-  assertEqual(record.episodeProgressMap["ep5"].isCompleted, false);
-  console.log("✔ updateProgress correctly computed percentage and updated record in O(1)");
-
-  // 4. Test Single Removal
-  useHistoryStore.getState().removeEntry("https://anime1.me/category/2025%E5%B9%B4%E5%86%AC%E5%AD%A3/%E8%97%A5%E5%B8%AB/");
-  assertEqual(useHistoryStore.getState().allIds.length, 0);
-  assertEqual(useHistoryStore.getState().byId["https://anime1.me/category/2025%E5%B9%B4%E5%86%AC%E5%AD%A3/%E8%97%A5%E5%B8%AB/"], undefined);
-  console.log("✔ removeEntry cleanly purged both byId and allIds");
-}
+    store.removeEntry("C:/Videos/A");
+    expect(useHistoryStore.getState().allIds).toEqual(["C:/Videos/B"]);
+    expect(useHistoryStore.getState().byId["C:/Videos/A"]).toBeUndefined();
+  });
+});

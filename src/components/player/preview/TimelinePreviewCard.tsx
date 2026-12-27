@@ -1,30 +1,22 @@
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { StoryboardTrack } from "../../../types/bindings";
 import { formatTime } from "../../../utils/time";
-import { StoryboardViewer } from "./StoryboardViewer";
+import { PreviewCanvas } from "./PreviewCanvas";
+import { PREVIEW_HEIGHT, PREVIEW_WIDTH } from "../../../services/LocalMediaPreviewEngine";
 
 interface TimelinePreviewCardProps {
   isVisible: boolean;
   time: number;
   anchorX: number;
-  track: StoryboardTrack | null;
+  frame: HTMLCanvasElement | null;
   showThumbnail?: boolean;
 }
 
-/**
- * YouTube-style Minimalist Timeline Hover Preview.
- *
- * Characteristics:
- * 1. Zero-Distraction Aesthetics: No yellow indicators, no loading spinners, no skeleton flashes.
- * 2. Instant Native Storyboard Viewer: 0ms GPU CSS sprite offset for 60fps/144fps responsiveness.
- * 3. 60fps Decoupled Telemetry: Instant time code display updating at cursor speed.
- */
 export const TimelinePreviewCard: React.FC<TimelinePreviewCardProps> = ({
   isVisible,
   time,
   anchorX,
-  track,
+  frame,
   showThumbnail = true,
 }) => {
   return (
@@ -46,18 +38,21 @@ export const TimelinePreviewCard: React.FC<TimelinePreviewCardProps> = ({
           >
             {showThumbnail ? (
               <>
-                {/* 1. Pure YouTube-Style Thumbnail Frame with Storyboard Viewer */}
-                <div className="w-[160px] h-[90px] bg-black rounded-[4px] overflow-hidden relative border border-white/30 shadow-[0_8px_24px_rgba(0,0,0,0.85)]">
-                  <StoryboardViewer track={track} time={time} width={160} height={90} />
+                <div
+                  className="bg-black rounded-[4px] overflow-hidden relative border border-white/30 shadow-[0_8px_24px_rgba(0,0,0,0.85)]"
+                  style={{ width: `${PREVIEW_WIDTH}px`, height: `${PREVIEW_HEIGHT}px` }}
+                >
+                  <PreviewCanvas
+                    frame={frame}
+                    width={PREVIEW_WIDTH}
+                    height={PREVIEW_HEIGHT}
+                  />
                 </div>
-
-                {/* 2. Direct Centered Timestamp Badge */}
                 <div className="mt-1.5 px-2 py-0.5 rounded bg-black/75 backdrop-blur-xs text-white font-mono text-[11px] font-medium tracking-wider shadow-md">
                   {formatTime(time)}
                 </div>
               </>
             ) : (
-              /* Fallback time badge when thumbnail preview is turned off in settings */
               <div className="px-2.5 py-1 rounded bg-black/85 backdrop-blur-xs text-white font-mono text-[11px] font-medium tracking-wider border border-white/20 shadow-md">
                 {formatTime(time)}
               </div>

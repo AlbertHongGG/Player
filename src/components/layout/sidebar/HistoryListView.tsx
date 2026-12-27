@@ -1,22 +1,20 @@
 import React, { useMemo, useCallback } from "react";
 import { History } from "lucide-react";
-import { useHistoryStore, useHistoryIds } from "../../../store/historyStore.ts";
-import { usePlaylistStore } from "../../../store/playlistStore.ts";
-import { useUiStore } from "../../../store/uiStore.ts";
-import { useNotifyStore } from "../../../store/notifyStore.ts";
-import { HistoryItemCard } from "./HistoryItemCard.tsx";
-import { SidebarEmptyState } from "./SidebarEmptyState.tsx";
+import { useHistoryStore, useHistoryIds } from "../../../store/historyStore";
+import { useUiStore } from "../../../store/uiStore";
+import { useNotifyStore } from "../../../store/notifyStore";
+import { playbackController } from "../../../services/PlaybackController";
+import { HistoryItemCard } from "./HistoryItemCard";
+import { SidebarEmptyState } from "./SidebarEmptyState";
 
 interface HistoryListViewProps {
-  onFocusInput?: () => void;
+  onOpenFolder?: () => void;
 }
 
-export const HistoryListView: React.FC<HistoryListViewProps> = ({ onFocusInput }) => {
-  const { loadPlaylist } = usePlaylistStore();
-  const { isImmersive, setSidebarTab, historyFilterQuery } = useUiStore();
+export const HistoryListView: React.FC<HistoryListViewProps> = ({ onOpenFolder }) => {
+  const historyFilterQuery = useUiStore((s) => s.historyFilterQuery);
   const { show } = useNotifyStore();
 
-  // Stable ID list subscription
   const historyIds = useHistoryIds();
   const byId = useHistoryStore((s) => s.byId);
   const removeEntry = useHistoryStore((s) => s.removeEntry);
@@ -31,20 +29,19 @@ export const HistoryListView: React.FC<HistoryListViewProps> = ({ onFocusInput }
   }, [historyIds, byId, historyFilterQuery]);
 
   const handleSelectHistory = useCallback(
-    async (canonicalUrl: string, lastEpisodeId?: string) => {
-      setSidebarTab("playlist");
-      const success = await loadPlaylist(canonicalUrl, { episodeId: lastEpisodeId });
-      if (success && isImmersive) {
-        useUiStore.getState().toggleSidebar();
-      }
+    async (folderPath: string, lastItemId?: string) => {
+      await playbackController.openFolder(folderPath, {
+        itemId: lastItemId,
+        autoCloseSidebarInImmersive: true,
+      });
     },
-    [loadPlaylist, setSidebarTab, isImmersive]
+    []
   );
 
   const handleDeleteEntry = useCallback(
-    (e: React.MouseEvent, canonicalUrl: string, title: string) => {
+    (e: React.MouseEvent, folderPath: string, title: string) => {
       e.stopPropagation();
-      removeEntry(canonicalUrl);
+      removeEntry(folderPath);
       show(`已移除「${title}」的觀看紀錄`, "info");
     },
     [removeEntry, show]
@@ -55,19 +52,18 @@ export const HistoryListView: React.FC<HistoryListViewProps> = ({ onFocusInput }
       <SidebarEmptyState
         icon={History}
         title="NO HISTORY"
-        onClick={onFocusInput}
+        onClick={onOpenFolder}
       />
     );
   }
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
-      {/* History Cards Scroll Area */}
       <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-2 pb-6">
         {filteredIds.map((id) => (
           <HistoryItemCard
             key={id}
-            canonicalUrl={id}
+            folderPath={id}
             onSelect={handleSelectHistory}
             onDelete={handleDeleteEntry}
           />
@@ -75,7 +71,7 @@ export const HistoryListView: React.FC<HistoryListViewProps> = ({ onFocusInput }
 
         {filteredIds.length === 0 && historyFilterQuery && (
           <div className="text-center py-12 text-gray-500 text-xs font-mono uppercase tracking-widest">
-            No results found for "{historyFilterQuery}"
+            找不到「{historyFilterQuery}」
           </div>
         )}
       </div>

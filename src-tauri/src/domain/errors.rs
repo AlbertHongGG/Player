@@ -1,17 +1,22 @@
+use serde::Serialize;
+use specta::Type;
 use thiserror::Error;
 
-#[derive(Error, Debug, specta::Type, serde::Serialize)]
-pub enum ProviderError {
-    #[error("Network error: {0}")]
-    Network(String),
-    #[error("HTML Parse error: {0}")]
-    Parse(String),
-    #[error("API error: {0}")]
-    Api(String),
-    #[error("Not found: {0}")]
-    NotFound(String),
-    #[error("Unsupported URL: {0}")]
-    UnsupportedUrl(String),
-    #[error("Internal error: {0}")]
-    Internal(String),
+#[derive(Error, Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
+pub enum MediaError {
+    #[error("Path not found: {0}")]
+    PathNotFound(String),
+    #[error("Expected a file, got a different path type: {0}")]
+    NotAFile(String),
+    #[error("Expected a directory, got a different path type: {0}")]
+    NotADirectory(String),
+    #[error("Unsupported video format: {0}")]
+    UnsupportedFormat(String),
+    #[error("No supported video files found in folder: {0}")]
+    EmptyFolder(String),
+    #[error("Failed to grant media access permission: {0}")]
+    PermissionError(String),
+    #[error("Filesystem error: {0}")]
+    IoError(String),
 }

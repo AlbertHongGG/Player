@@ -1,13 +1,13 @@
-import React, { useRef, useEffect } from "react";
+import React, { useRef, useEffect, useCallback } from "react";
+import { Loader2, FolderOpen } from "lucide-react";
 import { useVideoStore } from "../../store/videoStore";
-import { usePlaylistStore } from "../../store/playlistStore";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useUiStore } from "../../store/uiStore";
 import { useVideoHotkeys } from "../../hooks/useVideoHotkeys";
 import { usePlaybackTracker } from "../../hooks/usePlaybackTracker";
+import { playbackController } from "../../services/PlaybackController";
 import { VideoControls } from "./VideoControls";
 import { VideoEmptyState } from "./VideoEmptyState";
-import { Loader2 } from "lucide-react";
 
 export const VideoPlayer: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -20,100 +20,105 @@ export const VideoPlayer: React.FC = () => {
     setIsBottomHovered,
     isSidebarOpen,
     isImmersive,
+    isDragOver,
   } = useUiStore();
 
   const {
-    videoUrl,
+    mediaSrc,
     isPlaying,
     volume,
     playbackRate,
-    seekToTime,
+    seekRequest,
     isFullscreen,
-    isLoadingStream,
+    isBuffering,
     setIsPlaying,
     setCurrentTime,
     setDuration,
-    setSeekToTime,
+    clearSeekRequest,
+    setIsBuffering,
   } = useVideoStore();
 
-  const { playNextEpisode } = usePlaylistStore();
-  const { autoPlayNext } = useSettingsStore();
+  const autoPlayNext = useSettingsStore((s) => s.autoPlayNext);
 
   const isControlsVisible = (!isImmersive && !isFullscreen) || isNearBottom || isBottomHovered;
 
-  // Attach global keyboard shortcuts
   useVideoHotkeys({ videoRef, playerWrapperRef });
-
-  // Attach background playback progress tracking (declarative handlers for pause, seek, throttled update, unload)
   const tracker = usePlaybackTracker({ videoRef });
 
-  // Handle seeking
-  useEffect(() => {
-    if (videoRef.current && seekToTime !== null) {
-      videoRef.current.currentTime = seekToTime;
-      setCurrentTime(seekToTime);
-      setSeekToTime(null);
-    }
-  }, [seekToTime, setSeekToTime, setCurrentTime]);
+  const applyPendingSeek = useCallback(
+    (video: HTMLVideoElement) => {
+      const pending = useVideoStore.getState().seekRequest;
+      if (!pending || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
 
-  // Handle play/pause sync
+      const maxDuration = Number.isFinite(video.duration) ? video.duration : pending.time;
+      const clamped = Math.max(0, Math.min(maxDuration, pending.time));
+      video.currentTime = clamped;
+      setCurrentTime(clamped);
+      clearSeekRequest(pending.id);
+    },
+    [setCurrentTime, clearSeekRequest]
+  );
+
+  // Apply seek request immediately if metadata is ready; otherwise deferred to onLoadedMetadata
   useEffect(() => {
-    if (!videoRef.current) return;
+    if (videoRef.current && seekRequest !== null) {
+      applyPendingSeek(videoRef.current);
+    }
+  }, [seekRequest, applyPendingSeek]);
+
+  // Sync play/pause
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !mediaSrc) return;
     if (isPlaying) {
-      videoRef.current.play().catch((err) => {
-        console.warn("Autoplay / Play prevented:", err);
+      video.play().catch((err) => {
+        console.warn("Play prevented:", err);
         setIsPlaying(false);
       });
     } else {
-      videoRef.current.pause();
+      video.pause();
     }
-  }, [isPlaying, setIsPlaying]);
+  }, [isPlaying, mediaSrc, setIsPlaying]);
 
-  // Handle volume sync
+  // Sync volume
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.volume = volume;
     }
-  }, [volume]);
+  }, [volume, mediaSrc]);
 
-  // Handle playback rate sync
+  // Sync playback rate
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.defaultPlaybackRate = playbackRate;
       videoRef.current.playbackRate = playbackRate;
     }
-  }, [playbackRate]);
-
-  const handleTimeUpdate = () => {
-    tracker.onTimeUpdate();
-  };
-
-  const handlePause = () => {
-    tracker.onPause();
-  };
-
-  const handleSeeked = () => {
-    tracker.onSeeked();
-  };
+  }, [playbackRate, mediaSrc]);
 
   const handleLoadedMetadata = () => {
-    if (videoRef.current) {
-      setDuration(videoRef.current.duration);
-      videoRef.current.defaultPlaybackRate = playbackRate;
-      videoRef.current.playbackRate = playbackRate;
-      if (isPlaying) {
-        videoRef.current.play().catch(console.warn);
-      }
+    const video = videoRef.current;
+    if (!video) return;
+
+    setDuration(video.duration);
+    video.defaultPlaybackRate = playbackRate;
+    video.playbackRate = playbackRate;
+    video.volume = volume;
+    setIsBuffering(false);
+
+    // Reliably apply resume/initial seek after metadata is available
+    applyPendingSeek(video);
+
+    if (isPlaying) {
+      video.play().catch(console.warn);
     }
   };
 
-  const handleVideoEnded = async () => {
+  const handleVideoEnded = () => {
     setIsPlaying(false);
     tracker.onEnded();
 
-    // Auto-play next episode if enabled via centralized playlist dispatcher
     if (autoPlayNext) {
-      await playNextEpisode();
+      playbackController.playNextItem();
     }
   };
 
@@ -132,44 +137,45 @@ export const VideoPlayer: React.FC = () => {
       ref={playerWrapperRef}
       className={
         isFullscreen
-          ? `fixed inset-0 z-[9999] bg-[#0a0a0a] flex flex-col overflow-hidden select-none ${
+          ? `fixed inset-0 z-[9999] bg-[#0a0a0a] flex flex-col overflow-hidden select-none relative ${
               isCursorHidden ? "cursor-none" : ""
             }`
-          : `w-full h-full flex flex-col bg-[#0a0a0a] overflow-hidden select-none ${
+          : `w-full h-full flex flex-col bg-[#0a0a0a] overflow-hidden select-none relative ${
               isCursorHidden ? "cursor-none" : ""
             }`
       }
     >
-      {videoUrl ? (
+      {mediaSrc ? (
         <>
           <div className="flex-1 min-h-0 relative w-full flex flex-col bg-black items-center justify-center">
             <video
               ref={videoRef}
-              src={videoUrl}
+              src={mediaSrc}
               className="w-full h-full object-contain cursor-pointer"
-              onTimeUpdate={handleTimeUpdate}
+              onTimeUpdate={tracker.onTimeUpdate}
               onLoadedMetadata={handleLoadedMetadata}
+              onCanPlay={() => setIsBuffering(false)}
+              onPlaying={() => setIsBuffering(false)}
+              onWaiting={() => setIsBuffering(true)}
               onEnded={handleVideoEnded}
-              onPause={handlePause}
-              onSeeked={handleSeeked}
+              onPause={tracker.onPause}
+              onSeeked={tracker.onSeeked}
               onClick={togglePlay}
               onDoubleClick={toggleFullscreen}
               preload="auto"
               playsInline
             />
 
-            {/* Buffering / Loading Overlay */}
-            {isLoadingStream && (
-              <div className="absolute inset-0 bg-black/60 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-30 pointer-events-none">
-                <Loader2 size={36} className="animate-spin text-[#facc15]" />
+            {isBuffering && (
+              <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 z-30 pointer-events-none">
+                <Loader2 size={32} className="animate-spin text-[#facc15]" />
                 <span className="text-xs font-semibold text-gray-300 tracking-wider uppercase">
-                  Resolving & Buffering Stream...
+                  載入影片中...
                 </span>
               </div>
             )}
           </div>
 
-          {/* Controls Bar */}
           {isFullscreen || isImmersive ? (
             <div
               className={`absolute bottom-0 left-0 z-40 transition-transform duration-300 ease-out ${
@@ -192,6 +198,21 @@ export const VideoPlayer: React.FC = () => {
         </>
       ) : (
         <VideoEmptyState />
+      )}
+
+      {/* Drag & Drop Overlay */}
+      {isDragOver && (
+        <div className="absolute inset-0 z-50 bg-black/75 backdrop-blur-sm border-2 border-dashed border-[#facc15]/80 flex flex-col items-center justify-center gap-3 pointer-events-none">
+          <div className="w-16 h-16 rounded-2xl bg-[#facc15]/15 border border-[#facc15]/40 flex items-center justify-center text-[#facc15]">
+            <FolderOpen size={30} />
+          </div>
+          <p className="text-base font-bold text-white tracking-wide">
+            放開以開啟影片或資料夾
+          </p>
+          <p className="text-xs text-gray-400">
+            支援拖曳單一影片檔或整個資料夾
+          </p>
+        </div>
       )}
     </div>
   );

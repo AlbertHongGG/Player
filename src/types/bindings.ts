@@ -4,43 +4,40 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
-	parseUrl: (url: string) => typedError<Playlist, string>(__TAURI_INVOKE("parse_url", { url })),
-	resolveEpisode: (providerId: string, episodeId: string) => typedError<PlayableStreamDto, string>(__TAURI_INVOKE("resolve_episode", { providerId, episodeId })),
-	getGatewayPort: () => typedError<number, string>(__TAURI_INVOKE("get_gateway_port")),
+	openFile: (path: string) => typedError<PlaybackSession, MediaError>(__TAURI_INVOKE("open_file", { path })),
+	openFolder: (path: string) => typedError<PlaybackSession, MediaError>(__TAURI_INVOKE("open_folder", { path })),
+	openPath: (path: string) => typedError<PlaybackSession, MediaError>(__TAURI_INVOKE("open_path", { path })),
 };
 
 /* Types */
-export type Episode = {
+export type MediaError = { kind: "pathNotFound"; message: string } | { kind: "notAFile"; message: string } | { kind: "notADirectory"; message: string } | { kind: "unsupportedFormat"; message: string } | { kind: "emptyFolder"; message: string } | { kind: "permissionError"; message: string } | { kind: "ioError"; message: string };
+
+export type MediaFile = {
+	/**  Stable identifier within its session (relative file name for folders, file name for single files). */
 	id: string,
+	/**  Display title without file extension. */
 	title: string,
-	published_at: string | null,
-	article_url: string | null,
-	player_index: number,
-	provider_id: string,
-	storyboard: StoryboardTrack | null,
+	/**  Full file name including extension. */
+	fileName: string,
+	/**  Normalized absolute file path on the local filesystem. */
+	filePath: string,
+	/**  Lowercase file extension without leading dot (e.g. "mp4"). */
+	extension: string,
+	/**  File size in bytes (represented as f64 for safe JSON/TypeScript number interop up to 9 PB). */
+	fileSize: number | null,
 };
 
-export type PlayableStreamDto = {
-	session_id: string,
-	stream_url: string,
-	episode_id: string,
-	storyboard: StoryboardTrack | null,
-};
-
-export type Playlist = {
+export type PlaybackSession = {
+	kind: PlaybackSourceKind,
+	/**  Normalized absolute path of the file (SingleFile) or directory (Folder). */
+	rootPath: string,
+	/**  Display title (file stem for SingleFile, directory name for Folder). */
 	title: string,
-	url: string,
-	provider_id: string,
-	episodes: Episode[],
+	/**  Naturally sorted playable media files. */
+	items: MediaFile[],
 };
 
-export type StoryboardTrack = {
-	sprite_url: string,
-	tile_width: number,
-	tile_height: number,
-	columns: number,
-	interval_seconds: number | null,
-};
+export type PlaybackSourceKind = "singleFile" | "folder";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

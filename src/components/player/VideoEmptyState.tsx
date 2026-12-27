@@ -1,82 +1,56 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { Film, Play } from "lucide-react";
-import { useUiStore } from "../../store/uiStore";
+import { Film, FileVideo, FolderOpen } from "lucide-react";
+import { playbackController } from "../../services/PlaybackController";
 
 export const VideoEmptyState: React.FC = () => {
-  const { setSidebarOpen } = useUiStore();
-
   return (
-    <div className="flex-1 flex flex-col items-center justify-center bg-gradient-to-b from-transparent to-black/40 select-none">
-      <motion.button
-        onClick={() => setSidebarOpen(true)}
-        className="group relative flex flex-col items-center justify-center focus:outline-none cursor-pointer"
-        whileHover="hover"
-        whileTap="tap"
-        initial="initial"
+    <div className="flex-1 flex flex-col items-center justify-center bg-gradient-to-b from-transparent to-black/40 select-none px-6">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3, ease: "easeOut" }}
+        className="flex flex-col items-center text-center"
       >
-        {/* Glowing Circle Icon Container */}
-        <motion.div
-          className="relative flex items-center justify-center w-28 h-28 rounded-full bg-[#111111] border border-white/5 shadow-2xl mb-8 transition-colors duration-300 group-hover:bg-[#161616]"
-          variants={{
-            initial: { scale: 1, boxShadow: "0px 10px 30px rgba(0,0,0,0.5)" },
-            hover: {
-              scale: 1.05,
-              boxShadow:
-                "0px 20px 40px rgba(0,0,0,0.6), 0px 0px 0px 1px rgba(250,204,21,0.4), 0px 0px 30px rgba(250,204,21,0.25)",
-            },
-            tap: { scale: 0.95 },
-          }}
-          transition={{ type: "spring", stiffness: 400, damping: 25 }}
-        >
-          <motion.div
-            variants={{
-              initial: { y: 0 },
-              hover: { y: -4 },
-            }}
-            transition={{ type: "spring", stiffness: 400, damping: 20 }}
-          >
-            <Film
-              size={44}
-              strokeWidth={2}
-              className="text-gray-400 group-hover:text-[#facc15] transition-colors duration-300 drop-shadow-md group-hover:drop-shadow-[0_0_12px_rgba(250,204,21,0.8)]"
-            />
-          </motion.div>
-        </motion.div>
-
-        {/* Text Details */}
-        <div className="flex flex-col items-center pointer-events-none">
-          <motion.h2
-            className="text-3xl font-bold mb-4 text-white tracking-tight drop-shadow-md"
-            variants={{
-              initial: { opacity: 0.9 },
-              hover: { opacity: 1, textShadow: "0px 0px 12px rgba(255,255,255,0.4)" },
-            }}
-          >
-            Ready to Play Anime
-          </motion.h2>
-          <motion.p
-            className="text-sm text-gray-400 tracking-[0.2em] uppercase font-semibold"
-            variants={{
-              initial: { opacity: 0.6 },
-              hover: { opacity: 0.9 },
-            }}
-          >
-            Dedicated Streaming Player for Anime1.me
-          </motion.p>
-
-          <motion.div
-            className="text-xs text-[#facc15]/90 mt-6 tracking-widest font-bold uppercase flex items-center gap-1.5"
-            variants={{
-              initial: { opacity: 0, y: 10 },
-              hover: { opacity: 1, y: 0 },
-            }}
-          >
-            <Play size={12} className="fill-current" />
-            <span>Open Playlist Sidebar to Select Episode</span>
-          </motion.div>
+        <div className="relative flex items-center justify-center w-24 h-24 rounded-full bg-[#111111] border border-white/10 shadow-2xl mb-7">
+          <Film
+            size={40}
+            strokeWidth={1.8}
+            className="text-[#facc15] drop-shadow-[0_0_12px_rgba(250,204,21,0.35)]"
+          />
         </div>
-      </motion.button>
+
+        <h2 className="text-3xl font-bold mb-2 text-white tracking-tight">
+          Player
+        </h2>
+        <p className="text-xs text-gray-400 tracking-[0.18em] uppercase font-semibold mb-8">
+          Local Video Player
+        </p>
+
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => playbackController.pickAndOpenFile()}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#facc15] hover:bg-[#fde047] text-black text-xs font-bold tracking-wide transition-all cursor-pointer shadow-lg shadow-[#facc15]/10"
+          >
+            <FileVideo size={15} />
+            <span>開啟影片檔案</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => playbackController.pickAndOpenFolder()}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs font-semibold tracking-wide transition-all cursor-pointer"
+          >
+            <FolderOpen size={15} />
+            <span>匯入資料夾</span>
+          </button>
+        </div>
+
+        <p className="text-[11px] text-gray-500 mt-6 tracking-wide">
+          也可以直接將影片檔案或資料夾拖曳至此視窗播放（Ctrl+O / Ctrl+Shift+O）
+        </p>
+      </motion.div>
     </div>
   );
 };

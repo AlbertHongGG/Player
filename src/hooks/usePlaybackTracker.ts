@@ -1,8 +1,8 @@
 import { useEffect, useRef, useCallback } from "react";
-import { useVideoStore } from "../store/videoStore.ts";
-import { usePlaylistStore, selectCurrentEpisode } from "../store/playlistStore.ts";
-import { useHistoryStore } from "../store/historyStore.ts";
-import { PlayableUrl } from "../domain/url/PlayableUrl.ts";
+import { useVideoStore } from "../store/videoStore";
+import { useSessionStore, selectActiveItem } from "../store/sessionStore";
+import { useHistoryStore } from "../store/historyStore";
+import { isTrackableSession } from "../domain/history/rules";
 
 const THROTTLE_INTERVAL_MS = 5000;
 
@@ -18,29 +18,29 @@ export interface PlaybackTrackerHandlers {
   saveNow: () => void;
 }
 
-export function usePlaybackTracker({ videoRef }: UsePlaybackTrackerProps): PlaybackTrackerHandlers {
+export function usePlaybackTracker({
+  videoRef,
+}: UsePlaybackTrackerProps): PlaybackTrackerHandlers {
   const lastSaveTimeRef = useRef<number>(0);
-  const { setCurrentTime } = useVideoStore();
+  const setCurrentTime = useVideoStore((s) => s.setCurrentTime);
 
   const saveCurrentProgress = useCallback(
     (explicitPos?: number, explicitDur?: number) => {
       const video = videoRef.current;
-      const playlist = usePlaylistStore.getState().playlist;
-      const selectedEpisodeId = usePlaylistStore.getState().selectedEpisodeId;
-      if (!video || !playlist || !selectedEpisodeId) return;
+      const sessionState = useSessionStore.getState();
+      if (!video || !isTrackableSession(sessionState.session)) return;
 
-      const currentEp = selectCurrentEpisode(usePlaylistStore.getState());
-      if (!currentEp) return;
+      const currentItem = selectActiveItem(sessionState);
+      if (!currentItem) return;
 
       const currentTime = explicitPos !== undefined ? explicitPos : video.currentTime;
       const duration = explicitDur !== undefined ? explicitDur : video.duration;
-      if (isNaN(duration) || duration <= 0) return;
+      if (Number.isNaN(duration) || duration <= 0) return;
 
-      const canonicalUrl = PlayableUrl.parse(playlist.url).wireUrl;
       useHistoryStore.getState().updateProgress(
-        canonicalUrl,
-        currentEp.id,
-        currentEp.title,
+        sessionState.session.rootPath,
+        currentItem.id,
+        currentItem.title,
         currentTime,
         duration
       );
@@ -75,31 +75,32 @@ export function usePlaybackTracker({ videoRef }: UsePlaybackTrackerProps): Playb
     if (!video) return;
     setCurrentTime(video.currentTime);
 
-    // Throttled save every 5 seconds during active playback
     const now = Date.now();
     if (now - lastSaveTimeRef.current >= THROTTLE_INTERVAL_MS) {
       saveCurrentProgress(video.currentTime, video.duration);
     }
   }, [videoRef, setCurrentTime, saveCurrentProgress]);
 
-  // Window unload / visibilitychange safety flush
   useEffect(() => {
-    const handleUnloadOrHide = () => {
+    const handleFlush = () => {
       const video = videoRef.current;
       if (video) {
         saveCurrentProgress(video.currentTime, video.duration);
       }
     };
 
-    window.addEventListener("beforeunload", handleUnloadOrHide);
-    document.addEventListener("visibilitychange", () => {
+    const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        handleUnloadOrHide();
+        handleFlush();
       }
-    });
+    };
+
+    window.addEventListener("beforeunload", handleFlush);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
-      window.removeEventListener("beforeunload", handleUnloadOrHide);
+      window.removeEventListener("beforeunload", handleFlush);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [videoRef, saveCurrentProgress]);
 

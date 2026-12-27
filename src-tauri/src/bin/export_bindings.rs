@@ -4,10 +4,7 @@ fn main() {
         .unwrap()
         .join("src/types/bindings.ts");
 
-    anime_player_lib::create_builder()
-        .export(
-            specta_typescript::Typescript::default(),
-            out_path,
-        )
+    player_lib::create_builder()
+        .export(specta_typescript::Typescript::default(), out_path)
         .expect("Failed to export specta types");
 }

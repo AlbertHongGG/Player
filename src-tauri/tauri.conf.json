@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AnimePlayer",
+  "productName": "Player",
   "version": "0.1.0",
-  "identifier": "com.jasonhong.animeplayer",
+  "identifier": "com.jasonhong.player",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "AnimePlayer",
+        "title": "Player",
         "width": 1200,
         "height": 800,
         "decorations": false,
@@ -27,9 +27,7 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "**"
-        ]
+        "scope": []
       }
     }
   },

@@ -1,10 +1,9 @@
-pub mod player;
+pub mod media;
 
 pub fn create_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new()
-        .commands(tauri_specta::collect_commands![
-            player::parse_url,
-            player::resolve_episode,
-            player::get_gateway_port,
-        ])
+    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        media::open_file,
+        media::open_folder,
+        media::open_path,
+    ])
 }

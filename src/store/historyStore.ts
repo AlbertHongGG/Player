@@ -1,37 +1,24 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AnimeHistoryRecord } from "../domain/history/types.ts";
-import { calculateProgress, MAX_HISTORY_ENTRIES } from "../domain/history/rules.ts";
+import type { FolderHistoryRecord } from "../domain/history/types";
+import { calculateProgress, MAX_HISTORY_ENTRIES } from "../domain/history/rules";
+
+const STORAGE_KEY = "player_history";
 
 export interface HistoryState {
-  // Normalized state
-  byId: Record<string, AnimeHistoryRecord>;
-  allIds: string[]; // Stable array of canonicalUrls, sorted by lastWatchedAt DESC
+  byId: Record<string, FolderHistoryRecord>;
+  allIds: string[]; // Folder paths sorted by lastWatchedAt DESC
 
-  // Actions
-  recordPlaylistLoaded: (
-    canonicalUrl: string,
-    displayUrl: string,
-    title: string,
-    providerId: string,
-    totalEpisodes: number
-  ) => void;
-
-  recordEpisodePlayed: (
-    canonicalUrl: string,
-    episodeId: string,
-    episodeTitle: string
-  ) => void;
-
+  recordFolderLoaded: (folderPath: string, title: string, totalItems: number) => void;
+  recordItemPlayed: (folderPath: string, itemId: string, itemTitle: string) => void;
   updateProgress: (
-    canonicalUrl: string,
-    episodeId: string,
-    episodeTitle: string,
+    folderPath: string,
+    itemId: string,
+    itemTitle: string,
     position: number,
     duration: number
   ) => void;
-
-  removeEntry: (canonicalUrl: string) => void;
+  removeEntry: (folderPath: string) => void;
   clearAll: () => void;
 }
 
@@ -41,50 +28,33 @@ export const useHistoryStore = create<HistoryState>()(
       byId: {},
       allIds: [],
 
-      recordPlaylistLoaded: (
-        canonicalUrl,
-        displayUrl,
-        title,
-        providerId,
-        totalEpisodes
-      ) => {
+      recordFolderLoaded: (folderPath, title, totalItems) => {
         set((state) => {
-          const existing = state.byId[canonicalUrl];
-          const now = Date.now();
+          const existing = state.byId[folderPath];
+          const updatedRecord: FolderHistoryRecord = existing
+            ? {
+                ...existing,
+                title: title || existing.title,
+                totalItems,
+              }
+            : {
+                folderPath,
+                title,
+                totalItems,
+                lastItemId: "",
+                lastItemTitle: "",
+                lastWatchedAt: Date.now(),
+                itemProgressMap: {},
+              };
 
-          let updatedRecord: AnimeHistoryRecord;
-          if (existing) {
-            updatedRecord = {
-              ...existing,
-              title: title || existing.title,
-              displayUrl: displayUrl || existing.displayUrl,
-              totalEpisodes: Math.max(existing.totalEpisodes, totalEpisodes),
-            };
-          } else {
-            updatedRecord = {
-              canonicalUrl,
-              displayUrl,
-              title,
-              providerId,
-              totalEpisodes,
-              lastEpisodeId: "",
-              lastEpisodeTitle: "",
-              lastWatchedAt: now,
-              episodeProgressMap: {},
-            };
-          }
-
-          const nextById = { ...state.byId, [canonicalUrl]: updatedRecord };
-
-          // Maintain allIds: if new, prepend; if existing, keep position until played
-          let nextAllIds = state.allIds.includes(canonicalUrl)
+          const nextById = { ...state.byId, [folderPath]: updatedRecord };
+          const nextAllIds = state.allIds.includes(folderPath)
             ? state.allIds
-            : [canonicalUrl, ...state.allIds];
+            : [folderPath, ...state.allIds];
 
-          // LRU Prune if exceeding MAX_HISTORY_ENTRIES
           if (nextAllIds.length > MAX_HISTORY_ENTRIES) {
             const prunedIds = nextAllIds.slice(0, MAX_HISTORY_ENTRIES);
-            const prunedById: Record<string, AnimeHistoryRecord> = {};
+            const prunedById: Record<string, FolderHistoryRecord> = {};
             for (const id of prunedIds) {
               if (nextById[id]) prunedById[id] = nextById[id];
             }
@@ -95,140 +65,90 @@ export const useHistoryStore = create<HistoryState>()(
         });
       },
 
-      recordEpisodePlayed: (canonicalUrl, episodeId, episodeTitle) => {
+      recordItemPlayed: (folderPath, itemId, itemTitle) => {
         set((state) => {
-          const existing = state.byId[canonicalUrl];
+          const existing = state.byId[folderPath];
           if (!existing) return state;
 
-          const now = Date.now();
-          const updatedRecord: AnimeHistoryRecord = {
+          const updatedRecord: FolderHistoryRecord = {
             ...existing,
-            lastEpisodeId: episodeId,
-            lastEpisodeTitle: episodeTitle,
-            lastWatchedAt: now,
+            lastItemId: itemId,
+            lastItemTitle: itemTitle,
+            lastWatchedAt: Date.now(),
           };
 
-          const nextById = { ...state.byId, [canonicalUrl]: updatedRecord };
-
-          // Move canonicalUrl to the top of allIds
-          const remainingIds = state.allIds.filter((id) => id !== canonicalUrl);
-          const nextAllIds = [canonicalUrl, ...remainingIds];
+          const nextById = { ...state.byId, [folderPath]: updatedRecord };
+          const nextAllIds = [
+            folderPath,
+            ...state.allIds.filter((id) => id !== folderPath),
+          ];
 
           return { byId: nextById, allIds: nextAllIds };
         });
       },
 
-      updateProgress: (canonicalUrl, episodeId, episodeTitle, position, duration) => {
+      updateProgress: (folderPath, itemId, itemTitle, position, duration) => {
         set((state) => {
-          const existing = state.byId[canonicalUrl];
+          const existing = state.byId[folderPath];
           if (!existing) return state;
 
-          const progress = calculateProgress(episodeId, episodeTitle, position, duration);
-          const nextProgressMap = {
-            ...existing.episodeProgressMap,
-            [episodeId]: progress,
-          };
-
-          const updatedRecord: AnimeHistoryRecord = {
+          const progress = calculateProgress(itemId, itemTitle, position, duration);
+          const updatedRecord: FolderHistoryRecord = {
             ...existing,
-            lastEpisodeId: episodeId,
-            lastEpisodeTitle: episodeTitle,
+            lastItemId: itemId,
+            lastItemTitle: itemTitle,
             lastWatchedAt: progress.updatedAt,
-            episodeProgressMap: nextProgressMap,
+            itemProgressMap: {
+              ...existing.itemProgressMap,
+              [itemId]: progress,
+            },
           };
 
           return {
             byId: {
               ...state.byId,
-              [canonicalUrl]: updatedRecord,
+              [folderPath]: updatedRecord,
             },
           };
         });
       },
 
-      removeEntry: (canonicalUrl) => {
+      removeEntry: (folderPath) => {
         set((state) => {
-          if (!state.byId[canonicalUrl]) return state;
+          if (!state.byId[folderPath]) return state;
 
           const nextById = { ...state.byId };
-          delete nextById[canonicalUrl];
-          const nextAllIds = state.allIds.filter((id) => id !== canonicalUrl);
+          delete nextById[folderPath];
+          const nextAllIds = state.allIds.filter((id) => id !== folderPath);
 
           return { byId: nextById, allIds: nextAllIds };
         });
       },
 
-      clearAll: () => {
-        set({ byId: {}, allIds: [] });
-      },
+      clearAll: () => set({ byId: {}, allIds: [] }),
     }),
     {
-      name: "anime_player_history",
-      // Migration from previous schema if any
-      migrate: (persistedState: any) => {
-        if (!persistedState) return { byId: {}, allIds: [] };
-        // If persisted as array of entries:
-        if (Array.isArray(persistedState.entries)) {
-          const byId: Record<string, AnimeHistoryRecord> = {};
-          const allIds: string[] = [];
-          for (const item of persistedState.entries) {
-            if (item && item.canonicalUrl) {
-              byId[item.canonicalUrl] = {
-                canonicalUrl: item.canonicalUrl,
-                displayUrl: item.displayUrl || item.canonicalUrl,
-                title: item.title || "",
-                providerId: item.providerId || "anime1",
-                totalEpisodes: item.totalEpisodes || 0,
-                lastEpisodeId: item.lastEpisodeId || "",
-                lastEpisodeTitle: item.lastEpisodeTitle || "",
-                lastWatchedAt: item.lastWatchedAt || Date.now(),
-                episodeProgressMap: item.episodeProgressMap || {},
-              };
-              allIds.push(item.canonicalUrl);
-            }
-          }
-          return { byId, allIds };
-        }
-        return persistedState;
-      },
+      name: STORAGE_KEY,
     }
   )
 );
 
-// --- Stable Selectors Hooks (Zero Recreation, Zero Infinite Loops) ---
+export const useHistoryIds = (): string[] => useHistoryStore((s) => s.allIds);
 
-/**
- * Returns the stable array of history IDs (sorted by lastWatchedAt DESC).
- */
-export const useHistoryIds = (): string[] => {
-  return useHistoryStore((s) => s.allIds);
-};
+export const useHistoryCount = (): number => useHistoryStore((s) => s.allIds.length);
 
-/**
- * Returns the count of history items.
- */
-export const useHistoryCount = (): number => {
-  return useHistoryStore((s) => s.allIds.length);
-};
+export const useHistoryItem = (
+  folderPath: string | null | undefined
+): FolderHistoryRecord | undefined =>
+  useHistoryStore((s) => (folderPath ? s.byId[folderPath] : undefined));
 
-/**
- * Returns a specific history record by canonicalUrl with reference stability.
- */
-export const useHistoryItem = (canonicalUrl: string | null | undefined): AnimeHistoryRecord | undefined => {
-  return useHistoryStore((s) => (canonicalUrl ? s.byId[canonicalUrl] : undefined));
-};
+export const getHistoryItemSync = (
+  folderPath: string
+): FolderHistoryRecord | undefined => useHistoryStore.getState().byId[folderPath];
 
-/**
- * Synchronous non-reactive getter.
- */
-export const getHistoryItemSync = (canonicalUrl: string): AnimeHistoryRecord | undefined => {
-  return useHistoryStore.getState().byId[canonicalUrl];
-};
-
-// Cross-window synchronization
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
-    if (e.key === "anime_player_history") {
+    if (e.key === STORAGE_KEY) {
       useHistoryStore.persist.rehydrate();
     }
   });

@@ -26,7 +26,7 @@ export const VideoControls: React.FC = () => {
     playbackRate,
     setIsPlaying,
     setVolume,
-    setSeekToTime,
+    requestSeek,
   } = useVideoStore();
 
   const {
@@ -35,7 +35,7 @@ export const VideoControls: React.FC = () => {
     isHovering,
     hoverTime,
     anchorX,
-    storyboard,
+    previewFrame,
     isEnabled,
     handlers,
   } = useTimelinePreview({ duration });
@@ -44,12 +44,12 @@ export const VideoControls: React.FC = () => {
 
   const handleVolumeChange = (value: number[]) => setVolume(value[0]);
 
-  const handleTimeChange = (value: number[]) => setSeekToTime(value[0]);
+  const handleTimeChange = (value: number[]) => requestSeek(value[0]);
 
   const skipTime = (amount: number) => {
     const state = useVideoStore.getState();
     const newTime = Math.max(0, Math.min(state.currentTime + amount, state.duration));
-    state.setSeekToTime(newTime);
+    state.requestSeek(newTime);
   };
 
   const handleWheel = (e: React.WheelEvent) => {
@@ -74,7 +74,7 @@ export const VideoControls: React.FC = () => {
           isVisible={isHovering && duration > 0}
           time={hoverTime}
           anchorX={anchorX}
-          track={storyboard}
+          frame={previewFrame}
           showThumbnail={isEnabled}
         />
 
@@ -159,7 +159,6 @@ export const VideoControls: React.FC = () => {
 
         {/* Right: Volume Control & Speed */}
         <div className="w-1/3 flex justify-end items-center gap-3">
-          {/* Speed Display */}
           {playbackRate !== 1 && (
             <Tooltip content="Reset / Toggle Normal Speed (S)" position="top">
               <button

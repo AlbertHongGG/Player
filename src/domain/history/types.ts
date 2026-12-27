@@ -1,21 +1,19 @@
-export interface EpisodeProgressRecord {
-  readonly episodeId: string;
-  readonly episodeTitle: string;
-  readonly position: number;       // Current playback time in seconds
-  readonly duration: number;       // Total video duration in seconds
-  readonly percentage: number;     // Integer 0-100 precomputed
-  readonly isCompleted: boolean;   // True if >= 90% or remaining <= 30s
-  readonly updatedAt: number;      // Timestamp
+export interface MediaProgressRecord {
+  readonly itemId: string;       // Stable relative file name within the folder
+  readonly itemTitle: string;
+  readonly position: number;     // Current playback time in seconds
+  readonly duration: number;     // Total video duration in seconds
+  readonly percentage: number;   // Precomputed integer 0-100
+  readonly isCompleted: boolean; // True if >= 90% or remaining <= 30s
+  readonly updatedAt: number;    // Epoch timestamp (ms)
 }
 
-export interface AnimeHistoryRecord {
-  readonly canonicalUrl: string;   // Unique normalized URL (Primary Key)
-  readonly displayUrl: string;     // Human-readable Unicode representation
-  readonly title: string;          // Anime title
-  readonly providerId: string;     // Provider identifier e.g. "anime1"
-  readonly totalEpisodes: number;  // Total count of episodes
-  readonly lastEpisodeId: string;  // Last played episode ID
-  readonly lastEpisodeTitle: string;
-  readonly lastWatchedAt: number;  // Epoch timestamp (ms) for LRU sorting
-  readonly episodeProgressMap: Readonly<Record<string, EpisodeProgressRecord>>;
+export interface FolderHistoryRecord {
+  readonly folderPath: string;   // Normalized absolute folder path (Primary Key)
+  readonly title: string;        // Folder display name
+  readonly totalItems: number;   // Total video count at last scan
+  readonly lastItemId: string;   // Last played MediaFile.id
+  readonly lastItemTitle: string;
+  readonly lastWatchedAt: number;
+  readonly itemProgressMap: Readonly<Record<string, MediaProgressRecord>>;
 }

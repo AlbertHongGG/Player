@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { listen } from "@tauri-apps/api/event";
 
+const STORAGE_KEY = "player_settings";
+
 export interface SettingsStore {
   autoPlayNext: boolean;
   defaultImmersive: boolean;
@@ -23,24 +25,22 @@ export const useSettingsStore = create<SettingsStore>()(
       setAutoPlayNext: (autoPlayNext) => set({ autoPlayNext }),
       setDefaultImmersive: (defaultImmersive) => set({ defaultImmersive }),
       setShowTooltips: (showTooltips) => set({ showTooltips }),
-      setEnableTimelineHoverPreview: (enableTimelineHoverPreview) => set({ enableTimelineHoverPreview }),
+      setEnableTimelineHoverPreview: (enableTimelineHoverPreview) =>
+        set({ enableTimelineHoverPreview }),
     }),
     {
-      name: "anime_player_settings",
+      name: STORAGE_KEY,
     }
   )
 );
 
-// Cross-window multi-view synchronization
 if (typeof window !== "undefined") {
-  // Sync on native storage changes
   window.addEventListener("storage", (e) => {
-    if (e.key === "anime_player_settings") {
+    if (e.key === STORAGE_KEY) {
       useSettingsStore.persist.rehydrate();
     }
   });
 
-  // Sync on Tauri IPC event across webviews
   listen("setting-changed", () => {
     useSettingsStore.persist.rehydrate();
   }).catch((err) => {

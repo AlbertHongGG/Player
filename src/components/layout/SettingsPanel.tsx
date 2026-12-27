@@ -11,11 +11,10 @@ export const SettingsPanel: React.FC = () => {
     <div className="w-full h-full p-8 text-white overflow-y-auto custom-scrollbar bg-[#0f0f0f]">
       <div className="max-w-3xl mx-auto pt-4">
         <div className="space-y-8">
-          {/* Preferences */}
           <SettingSection title="Preferences">
             <SettingRow
               label="Auto-Play Next"
-              description="Automatically start next episode."
+              description="Automatically start next video in folder."
             >
               <SettingToggle
                 settingKey="autoPlayNext"
@@ -55,9 +54,16 @@ export const SettingsPanel: React.FC = () => {
             </SettingRow>
           </SettingSection>
 
-          {/* Keyboard Shortcuts Reference */}
           <SettingSection title="Global Keyboard Shortcuts">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.02] border border-white/5">
+                <span className="text-gray-300">Open Video File</span>
+                <kbd className="px-2 py-1 bg-white/10 rounded font-mono text-[#facc15]">Ctrl + O</kbd>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.02] border border-white/5">
+                <span className="text-gray-300">Import Folder</span>
+                <kbd className="px-2 py-1 bg-white/10 rounded font-mono text-[#facc15]">Ctrl + Shift + O</kbd>
+              </div>
               <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.02] border border-white/5">
                 <span className="text-gray-300">Play / Pause</span>
                 <kbd className="px-2 py-1 bg-white/10 rounded font-mono text-[#facc15]">Space</kbd>

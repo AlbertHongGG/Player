@@ -1,6 +1,4 @@
 import { create } from "zustand";
-import { StoryboardTrack } from "../types/bindings";
-import { StoryboardEngine } from "../components/player/preview/StoryboardEngine";
 import {
   clampSpeed,
   stepSpeed,
@@ -8,25 +6,29 @@ import {
   NORMAL_PLAYBACK_SPEED,
 } from "../utils/playbackSpeed";
 
+export interface SeekRequest {
+  readonly id: number;
+  readonly time: number;
+}
+
+let seekSeq = 0;
+
 interface VideoStore {
-  // Ephemeral media session states (per-episode)
-  videoUrl: string | null;
+  // Ephemeral media session states (per video file)
+  mediaSrc: string | null;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
-  seekToTime: number | null;
-  isLoadingStream: boolean;
-  storyboard: StoryboardTrack | null;
+  seekRequest: SeekRequest | null;
+  isBuffering: boolean;
 
-  // Player preferences (preserved across episodes)
+  // Player preferences (preserved across videos)
   volume: number;
   playbackRate: number;
   previousPlaybackRate: number;
   isFullscreen: boolean;
 
-  // Actions
-  setVideoUrl: (url: string | null, storyboard?: StoryboardTrack | null) => void;
-  setStoryboard: (storyboard: StoryboardTrack | null) => void;
+  setMediaSrc: (src: string | null, initialSeekTime?: number | null) => void;
   setIsPlaying: (isPlaying: boolean) => void;
   setCurrentTime: (time: number) => void;
   setDuration: (duration: number) => void;
@@ -35,44 +37,39 @@ interface VideoStore {
   setPreviousPlaybackRate: (rate: number) => void;
   stepPlaybackRate: (delta: number) => void;
   toggleNormalPlaybackRate: () => void;
-  setSeekToTime: (time: number | null) => void;
+  requestSeek: (time: number) => void;
+  clearSeekRequest: (id?: number) => void;
   setIsFullscreen: (isFullscreen: boolean) => void;
-  setIsLoadingStream: (isLoading: boolean) => void;
+  setIsBuffering: (isBuffering: boolean) => void;
   reset: () => void;
 }
 
 export const useVideoStore = create<VideoStore>((set) => ({
-  videoUrl: null,
+  mediaSrc: null,
   isPlaying: false,
   currentTime: 0,
   duration: 0,
   volume: 1,
   playbackRate: NORMAL_PLAYBACK_SPEED,
   previousPlaybackRate: NORMAL_PLAYBACK_SPEED,
-  seekToTime: null,
+  seekRequest: null,
   isFullscreen: false,
-  isLoadingStream: false,
-  storyboard: null,
+  isBuffering: false,
 
-  setVideoUrl: (url, storyboard = null) => {
-    if (storyboard?.sprite_url) {
-      StoryboardEngine.preload(storyboard.sprite_url);
-    }
-    // Crucial: preserve user's playback preferences (volume, playbackRate, previousPlaybackRate) across episodes
+  setMediaSrc: (mediaSrc, initialSeekTime = null) => {
+    const seekRequest =
+      initialSeekTime !== null && initialSeekTime > 0
+        ? { id: ++seekSeq, time: initialSeekTime }
+        : null;
+
     set({
-      videoUrl: url,
-      storyboard,
-      currentTime: 0,
+      mediaSrc,
+      currentTime: initialSeekTime && initialSeekTime > 0 ? initialSeekTime : 0,
+      duration: 0,
       isPlaying: false,
-      seekToTime: null,
-      isLoadingStream: false,
+      seekRequest,
+      isBuffering: mediaSrc !== null,
     });
-  },
-  setStoryboard: (storyboard) => {
-    if (storyboard?.sprite_url) {
-      StoryboardEngine.preload(storyboard.sprite_url);
-    }
-    set({ storyboard });
   },
   setIsPlaying: (isPlaying) => set({ isPlaying }),
   setCurrentTime: (currentTime) => set({ currentTime }),
@@ -94,18 +91,24 @@ export const useVideoStore = create<VideoStore>((set) => ({
         previousPlaybackRate: nextPreviousRate,
       };
     }),
-  setSeekToTime: (seekToTime) => set({ seekToTime }),
+  requestSeek: (time) => set({ seekRequest: { id: ++seekSeq, time: Math.max(0, time) } }),
+  clearSeekRequest: (id) =>
+    set((state) => {
+      if (id !== undefined && state.seekRequest && state.seekRequest.id !== id) {
+        return state;
+      }
+      return { seekRequest: null };
+    }),
   setIsFullscreen: (isFullscreen) => set({ isFullscreen }),
-  setIsLoadingStream: (isLoadingStream) => set({ isLoadingStream }),
+  setIsBuffering: (isBuffering) => set({ isBuffering }),
   reset: () =>
     set({
-      videoUrl: null,
-      storyboard: null,
+      mediaSrc: null,
       isPlaying: false,
       currentTime: 0,
       duration: 0,
-      seekToTime: null,
+      seekRequest: null,
       isFullscreen: false,
-      isLoadingStream: false,
+      isBuffering: false,
     }),
 }));

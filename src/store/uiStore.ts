@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { useSettingsStore } from "./settingsStore";
 
+export type SidebarTab = "nowPlaying" | "history";
+
 interface UiStore {
   isSidebarOpen: boolean;
   isImmersive: boolean;
@@ -9,8 +11,8 @@ interface UiStore {
   isTopHovered: boolean;
   isBottomHovered: boolean;
   isCursorHidden: boolean;
-  sidebarTab: "playlist" | "history";
-  playlistUrlInput: string;
+  isDragOver: boolean;
+  sidebarTab: SidebarTab;
   historyFilterQuery: string;
 
   toggleSidebar: () => void;
@@ -22,8 +24,8 @@ interface UiStore {
   setIsTopHovered: (val: boolean) => void;
   setIsBottomHovered: (val: boolean) => void;
   setIsCursorHidden: (val: boolean) => void;
-  setSidebarTab: (tab: "playlist" | "history") => void;
-  setPlaylistUrlInput: (url: string) => void;
+  setIsDragOver: (val: boolean) => void;
+  setSidebarTab: (tab: SidebarTab) => void;
   setHistoryFilterQuery: (query: string) => void;
 }
 
@@ -35,8 +37,8 @@ export const useUiStore = create<UiStore>((set) => ({
   isTopHovered: false,
   isBottomHovered: false,
   isCursorHidden: false,
-  sidebarTab: "playlist",
-  playlistUrlInput: "",
+  isDragOver: false,
+  sidebarTab: "nowPlaying",
   historyFilterQuery: "",
 
   toggleSidebar: () => set((state) => ({ isSidebarOpen: !state.isSidebarOpen })),
@@ -48,8 +50,8 @@ export const useUiStore = create<UiStore>((set) => ({
   setIsTopHovered: (isTopHovered) => set({ isTopHovered }),
   setIsBottomHovered: (isBottomHovered) => set({ isBottomHovered }),
   setIsCursorHidden: (isCursorHidden) => set({ isCursorHidden }),
+  setIsDragOver: (isDragOver) => set({ isDragOver }),
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),
-  setPlaylistUrlInput: (playlistUrlInput) => set({ playlistUrlInput }),
   setHistoryFilterQuery: (historyFilterQuery) => set({ historyFilterQuery }),
 }));
 

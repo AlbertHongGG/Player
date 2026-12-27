@@ -1,28 +1,63 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { useSettingsStore } from "../store/settingsStore";
 import { useVideoStore } from "../store/videoStore";
-import { StoryboardEngine } from "../components/player/preview/StoryboardEngine";
+import {
+  LocalMediaPreviewEngine,
+  PREVIEW_WIDTH,
+} from "../services/LocalMediaPreviewEngine";
+import {
+  calculateTimelineHoverCoordinates,
+  getPreviewBucketTime,
+} from "../services/timelineGeometry";
 
 interface UseTimelinePreviewOptions {
   duration: number;
 }
 
-/**
- * High-Performance 60fps Native Storyboard Timeline Hover Hook.
- * Calculates exact clamped coordinates and provides active storyboard track.
- */
 export function useTimelinePreview({ duration }: UseTimelinePreviewOptions) {
   const isEnabled = useSettingsStore((state) => state.enableTimelineHoverPreview);
-  const storyboard = useVideoStore((state) => state.storyboard);
+  const mediaSrc = useVideoStore((state) => state.mediaSrc);
 
   const [isHovering, setIsHovering] = useState(false);
   const [hoverTime, setHoverTime] = useState(0);
   const [anchorX, setAnchorX] = useState(0);
+  const [previewFrame, setPreviewFrame] = useState<HTMLCanvasElement | null>(null);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<LocalMediaPreviewEngine | null>(null);
+  const activeBucketRef = useRef<number | null>(null);
 
-  const updateCoordinates = useCallback(
+  useEffect(() => {
+    if (!isEnabled || !mediaSrc) {
+      engineRef.current?.dispose();
+      engineRef.current = null;
+      setPreviewFrame(null);
+      return;
+    }
+
+    const engine = new LocalMediaPreviewEngine(mediaSrc);
+    engineRef.current = engine;
+    const unsubscribe = engine.subscribe((canvas, bucketTime) => {
+      if (
+        activeBucketRef.current === null ||
+        Math.abs(bucketTime - activeBucketRef.current) <= 5
+      ) {
+        setPreviewFrame(canvas);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      engine.dispose();
+      if (engineRef.current === engine) {
+        engineRef.current = null;
+      }
+      setPreviewFrame(null);
+    };
+  }, [mediaSrc, isEnabled]);
+
+  const updatePreviewAt = useCallback(
     (clientX: number) => {
       if (!trackRef.current || !duration || duration <= 0) return;
 
@@ -31,17 +66,25 @@ export function useTimelinePreview({ duration }: UseTimelinePreviewOptions) {
         ? containerRef.current.getBoundingClientRect()
         : null;
 
-      const { targetTime, clampedAnchorX } = StoryboardEngine.calculateCoordinates({
+      const { targetTime, clampedAnchorX } = calculateTimelineHoverCoordinates({
         clientX,
         trackRect,
         containerRect,
         duration,
-        previewWidth: isEnabled ? 160 : 70,
+        previewWidth: isEnabled ? PREVIEW_WIDTH : 70,
         safeMargin: 12,
       });
 
       setAnchorX(clampedAnchorX);
       setHoverTime(targetTime);
+
+      if (isEnabled && engineRef.current) {
+        activeBucketRef.current = getPreviewBucketTime(targetTime, duration);
+        const frame = engineRef.current.requestFrame(targetTime, duration);
+        if (frame) {
+          setPreviewFrame(frame);
+        }
+      }
     },
     [duration, isEnabled]
   );
@@ -50,21 +93,22 @@ export function useTimelinePreview({ duration }: UseTimelinePreviewOptions) {
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (!duration || duration <= 0) return;
       setIsHovering(true);
-      updateCoordinates(e.clientX);
+      updatePreviewAt(e.clientX);
     },
-    [duration, updateCoordinates]
+    [duration, updatePreviewAt]
   );
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (!duration || duration <= 0) return;
-      updateCoordinates(e.clientX);
+      updatePreviewAt(e.clientX);
     },
-    [duration, updateCoordinates]
+    [duration, updatePreviewAt]
   );
 
   const handleMouseLeave = useCallback(() => {
     setIsHovering(false);
+    activeBucketRef.current = null;
   }, []);
 
   return {
@@ -73,7 +117,7 @@ export function useTimelinePreview({ duration }: UseTimelinePreviewOptions) {
     isHovering,
     hoverTime,
     anchorX,
-    storyboard,
+    previewFrame,
     isEnabled,
     handlers: {
       onMouseEnter: handleMouseEnter,
