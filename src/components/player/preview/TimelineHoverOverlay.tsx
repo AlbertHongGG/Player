@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useRef, useState, forwardRef } from "react";
+import React, { useEffect, useImperativeHandle, useRef, useState, forwardRef, useCallback } from "react";
 import { useSettingsStore } from "../../../store/settingsStore";
 import { useVideoStore } from "../../../store/videoStore";
 import { mediaElementBridge } from "../../../services/MediaElementBridge";
@@ -12,11 +12,12 @@ import {
   calculateTimelineHoverCoordinates,
   getPreviewBucketTime,
 } from "../../../services/timelineGeometry";
+import { shouldReplaceDisplayedFrame } from "../../../services/previewSelection";
 import { formatTime } from "../../../utils/time";
-import { PreviewCanvas } from "./PreviewCanvas";
 
 export interface TimelineHoverHandle {
-  showAt: (clientX: number) => void;
+  showAtClientX: (clientX: number) => void;
+  showAtTime: (time: number) => void;
   hide: () => void;
 }
 
@@ -27,9 +28,12 @@ interface TimelineHoverOverlayProps {
 }
 
 /**
- * Isolated leaf component for timeline hover previews.
- * Moves via direct DOM transform (`translate3d`) and updates only its own timestamp text
- * so `VideoControls` and all playback buttons perform ZERO re-renders while hovering.
+ * Isolated, zero-rerender timeline preview overlay.
+ *
+ * - Supports both pointer hover (`showAtClientX`) and slider drag (`showAtTime`),
+ *   keeping the card locked to the thumb even under Radix pointer capture.
+ * - Renders directly into `<canvas ref>` or GPU sprite `backgroundPosition` without
+ *   triggering React re-renders while moving across the timeline.
  */
 export const TimelineHoverOverlay = forwardRef<TimelineHoverHandle, TimelineHoverOverlayProps>(
   ({ trackRef, containerRef, duration }, ref) => {
@@ -40,20 +44,46 @@ export const TimelineHoverOverlay = forwardRef<TimelineHoverHandle, TimelineHove
     const cardRef = useRef<HTMLDivElement | null>(null);
     const timeTextRef = useRef<HTMLDivElement | null>(null);
     const spriteRef = useRef<HTMLDivElement | null>(null);
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const engineRef = useRef<LocalMediaPreviewEngine | null>(null);
+
     const activeBucketRef = useRef<number | null>(null);
+    const displayedBucketRef = useRef<number | null>(null);
 
     const [isVisible, setIsVisible] = useState(false);
-    const [fallbackFrame, setFallbackFrame] = useState<HTMLCanvasElement | null>(null);
 
     const spriteUrl = previewSprite ? toMediaProtocolUrl(previewSprite.spritePath) : null;
 
+    const drawToCanvas = useCallback((source: HTMLCanvasElement | null) => {
+      const target = canvasRef.current;
+      if (!target) return;
+      const ctx = target.getContext("2d");
+      if (!ctx) return;
+
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+
+      if (source && source.width > 0 && source.height > 0) {
+        ctx.drawImage(source, 0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+      }
+    }, []);
+
+    // Preload FFmpeg sprite sheet into browser image cache immediately on arrival.
+    useEffect(() => {
+      if (!spriteUrl) return;
+      const img = new Image();
+      img.src = spriteUrl;
+    }, [spriteUrl]);
+
     // Spin up smart fallback engine ONLY when no precomputed FFmpeg sprite sheet is available.
     useEffect(() => {
+      activeBucketRef.current = null;
+      displayedBucketRef.current = null;
+      drawToCanvas(null);
+
       if (!isEnabled || !mediaSrc || previewSprite) {
         engineRef.current?.dispose();
         engineRef.current = null;
-        setFallbackFrame(null);
         return;
       }
 
@@ -63,12 +93,12 @@ export const TimelineHoverOverlay = forwardRef<TimelineHoverHandle, TimelineHove
         engine.startPrewarm(duration);
       }
 
-      const unsubscribeFrame = engine.subscribe((canvas, bucketTime) => {
-        if (
-          activeBucketRef.current === null ||
-          Math.abs(bucketTime - activeBucketRef.current) <= 5
-        ) {
-          setFallbackFrame(canvas);
+      const unsubscribeFrame = engine.subscribe((canvas, decodedBucket) => {
+        const targetBucket = activeBucketRef.current;
+        if (targetBucket === null) return;
+        if (shouldReplaceDisplayedFrame(displayedBucketRef.current, decodedBucket, targetBucket)) {
+          displayedBucketRef.current = decodedBucket;
+          drawToCanvas(canvas);
         }
       });
 
@@ -83,14 +113,60 @@ export const TimelineHoverOverlay = forwardRef<TimelineHoverHandle, TimelineHove
         if (engineRef.current === engine) {
           engineRef.current = null;
         }
-        setFallbackFrame(null);
       };
-    }, [isEnabled, mediaSrc, previewSprite, duration]);
+    }, [isEnabled, mediaSrc, previewSprite, duration, drawToCanvas]);
+
+    const updateVisualAt = useCallback(
+      (targetTime: number, clampedAnchorX: number) => {
+        if (cardRef.current) {
+          cardRef.current.style.transform = `translate3d(${clampedAnchorX}px, 0, 0) translateX(-50%)`;
+        }
+        if (timeTextRef.current) {
+          timeTextRef.current.textContent = formatTime(targetTime);
+        }
+
+        if (isEnabled && previewSprite && spriteRef.current && spriteUrl) {
+          const interval =
+            previewSprite.intervalSeconds && previewSprite.intervalSeconds > 0
+              ? previewSprite.intervalSeconds
+              : 5;
+          const cols = Math.max(1, previewSprite.columns);
+          const maxIdx = Math.max(0, previewSprite.totalTiles - 1);
+          const idx = Math.max(0, Math.min(maxIdx, Math.floor(targetTime / interval)));
+          const col = idx % cols;
+          const row = Math.floor(idx / cols);
+          const bgX = -(col * PREVIEW_WIDTH);
+          const bgY = -(row * PREVIEW_HEIGHT);
+          spriteRef.current.style.backgroundPosition = `${bgX}px ${bgY}px`;
+        } else if (isEnabled && engineRef.current) {
+          const bucket = getPreviewBucketTime(targetTime, duration);
+          // Skip redundant frame requests while moving within the same bucket.
+          if (bucket !== activeBucketRef.current) {
+            activeBucketRef.current = bucket;
+            const lookup = engineRef.current.requestFrame(
+              targetTime,
+              duration,
+              displayedBucketRef.current
+            );
+            if (
+              lookup &&
+              shouldReplaceDisplayedFrame(displayedBucketRef.current, lookup.bucket, bucket)
+            ) {
+              displayedBucketRef.current = lookup.bucket;
+              drawToCanvas(lookup.frame);
+            }
+          }
+        }
+
+        setIsVisible(true);
+      },
+      [duration, isEnabled, previewSprite, spriteUrl, drawToCanvas]
+    );
 
     useImperativeHandle(
       ref,
       () => ({
-        showAt: (clientX: number) => {
+        showAtClientX: (clientX: number) => {
           const track = trackRef.current;
           if (!track || duration <= 0) return;
 
@@ -108,42 +184,38 @@ export const TimelineHoverOverlay = forwardRef<TimelineHoverHandle, TimelineHove
             safeMargin: 12,
           });
 
-          if (cardRef.current) {
-            cardRef.current.style.transform = `translate3d(${clampedAnchorX}px, 0, 0) translateX(-50%)`;
-          }
-          if (timeTextRef.current) {
-            timeTextRef.current.textContent = formatTime(targetTime);
-          }
+          updateVisualAt(targetTime, clampedAnchorX);
+        },
+        showAtTime: (time: number) => {
+          const track = trackRef.current;
+          if (!track || duration <= 0) return;
 
-          if (isEnabled && previewSprite && spriteRef.current && spriteUrl) {
-            const interval =
-              previewSprite.intervalSeconds && previewSprite.intervalSeconds > 0
-                ? previewSprite.intervalSeconds
-                : 5;
-            const cols = Math.max(1, previewSprite.columns);
-            const maxIdx = Math.max(0, previewSprite.totalTiles - 1);
-            const idx = Math.max(0, Math.min(maxIdx, Math.floor(targetTime / interval)));
-            const col = idx % cols;
-            const row = Math.floor(idx / cols);
-            const bgX = -(col * PREVIEW_WIDTH);
-            const bgY = -(row * PREVIEW_HEIGHT);
-            spriteRef.current.style.backgroundPosition = `${bgX}px ${bgY}px`;
-          } else if (isEnabled && engineRef.current) {
-            activeBucketRef.current = getPreviewBucketTime(targetTime, duration);
-            const frame = engineRef.current.requestFrame(targetTime, duration);
-            if (frame) {
-              setFallbackFrame(frame);
-            }
-          }
+          const trackRect = track.getBoundingClientRect();
+          const containerRect = containerRef.current
+            ? containerRef.current.getBoundingClientRect()
+            : null;
 
-          setIsVisible(true);
+          const clampedTime = Math.max(0, Math.min(duration, time));
+          const ratio = clampedTime / duration;
+          const syntheticClientX = trackRect.left + ratio * trackRect.width;
+
+          const { clampedAnchorX } = calculateTimelineHoverCoordinates({
+            clientX: syntheticClientX,
+            trackRect,
+            containerRect,
+            duration,
+            previewWidth: isEnabled ? PREVIEW_WIDTH : 70,
+            safeMargin: 12,
+          });
+
+          updateVisualAt(clampedTime, clampedAnchorX);
         },
         hide: () => {
           activeBucketRef.current = null;
           setIsVisible(false);
         },
       }),
-      [trackRef, containerRef, duration, isEnabled, previewSprite, spriteUrl]
+      [trackRef, containerRef, duration, isEnabled, updateVisualAt]
     );
 
     const spriteBgWidth = previewSprite ? previewSprite.columns * PREVIEW_WIDTH : 0;
@@ -171,10 +243,11 @@ export const TimelineHoverOverlay = forwardRef<TimelineHoverHandle, TimelineHove
                 }}
               />
             ) : (
-              <PreviewCanvas
-                frame={fallbackFrame}
+              <canvas
+                ref={canvasRef}
                 width={PREVIEW_WIDTH}
                 height={PREVIEW_HEIGHT}
+                className="w-full h-full block bg-black select-none pointer-events-none"
               />
             )}
           </div>

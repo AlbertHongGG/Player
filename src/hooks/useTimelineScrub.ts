@@ -1,73 +1,59 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { mediaElementBridge } from "../services/MediaElementBridge";
+import { playbackController } from "../services/PlaybackController";
 import { useVideoStore } from "../store/videoStore";
 
-/**
- * Decouples 144fps visual slider dragging from decoder seeking.
- * Uses seeked-gated Latest-Wins dispatch so local videos seek crisply without
- * flooding the decoder or letting `timeupdate` fight the user's thumb.
- */
-export function useTimelineScrub(currentTime: number, duration: number) {
-  const [scrubTime, setScrubTime] = useState<number | null>(null);
-  const pendingSeekRef = useRef<number | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const isScrubbingRef = useRef(false);
+interface UseTimelineScrubOptions {
+  currentTime: number;
+  duration: number;
+  onScrubTimeChange?: (time: number) => void;
+  onScrubEnd?: () => void;
+}
 
-  const flushSeek = useCallback(() => {
-    rafRef.current = null;
-    const target = pendingSeekRef.current;
-    if (target === null) return;
-    if (mediaElementBridge.isSeeking()) {
-      // Wait for next animation frame / commit so we never pile up seeks.
-      rafRef.current = requestAnimationFrame(flushSeek);
-      return;
-    }
-    pendingSeekRef.current = null;
-    mediaElementBridge.seekImmediate(target);
-    useVideoStore.getState().setCurrentTime(target);
-  }, []);
+/**
+ * Coordinates 144fps visual slider dragging with event-driven silent-pause video scrubbing
+ * and synchronized timeline preview tracking.
+ */
+export function useTimelineScrub({
+  currentTime,
+  duration,
+  onScrubTimeChange,
+  onScrubEnd,
+}: UseTimelineScrubOptions) {
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
+  const isScrubbingRef = useRef(false);
 
   const handleScrubChange = useCallback(
     (values: number[]) => {
       const target = Math.max(0, Math.min(duration || 0, values[0]));
       if (!isScrubbingRef.current) {
         isScrubbingRef.current = true;
-        mediaElementBridge.setScrubbing(true);
+        mediaElementBridge.beginScrub();
       }
       setScrubTime(target);
-      pendingSeekRef.current = target;
-      if (rafRef.current === null) {
-        rafRef.current = requestAnimationFrame(flushSeek);
-      }
+      mediaElementBridge.scrubTo(target);
+      onScrubTimeChange?.(target);
     },
-    [duration, flushSeek]
+    [duration, onScrubTimeChange]
   );
 
   const handleScrubCommit = useCallback(
     (values: number[]) => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      pendingSeekRef.current = null;
-
       const target = Math.max(0, Math.min(duration || 0, values[0]));
-      mediaElementBridge.seekImmediate(target);
-      useVideoStore.getState().setCurrentTime(target);
-
       isScrubbingRef.current = false;
-      mediaElementBridge.setScrubbing(false);
       setScrubTime(null);
+      mediaElementBridge.endScrub(target);
+      useVideoStore.getState().setCurrentTime(target);
+      playbackController.flushCurrentProgress(target, duration);
+      onScrubEnd?.();
     },
-    [duration]
+    [duration, onScrubEnd]
   );
 
   useEffect(() => {
     return () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-      }
       if (isScrubbingRef.current) {
+        isScrubbingRef.current = false;
         mediaElementBridge.setScrubbing(false);
       }
     };

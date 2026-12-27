@@ -101,6 +101,8 @@ describe("PlaybackController", () => {
         liveTime = t;
       },
       isSeeking: () => false,
+      pauseForScrub: () => false,
+      resumeAfterScrub: () => {},
     };
     bridge.attach(handle);
 

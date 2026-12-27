@@ -62,7 +62,6 @@ impl ThumbnailerState {
         }
 
         let my_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        // Abort previous job so CPU stays free for the newly opened video.
         if let Ok(mut guard) = self.active_child.lock() {
             if let Some(mut prev) = guard.take() {
                 let _ = prev.kill();
@@ -88,7 +87,8 @@ impl ThumbnailerState {
             return Ok(Some(sprite));
         }
 
-        let tmp_file = cache_file.with_extension("jpg.tmp");
+        // Keep `.jpg` as the final extension so FFmpeg recognizes the image2 JPEG muxer.
+        let tmp_file = build_tmp_cache_path(&cache_file);
         let vf = format!(
             "fps=1/{interval:.4},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,tile={cols}x{rows}",
             interval = interval,
@@ -109,11 +109,26 @@ impl ThumbnailerState {
             "-i",
         ])
         .arg(video_path)
-        .args(["-vf", &vf, "-frames:v", "1", "-q:v", "6"])
+        .args([
+            "-vf",
+            &vf,
+            "-f",
+            "image2",
+            "-frames:v",
+            "1",
+            "-update",
+            "1",
+            "-q:v",
+            "6",
+        ])
         .arg(&tmp_file)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(if cfg!(debug_assertions) {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
 
         #[cfg(windows)]
         {
@@ -127,7 +142,6 @@ impl ThumbnailerState {
             Err(_) => return Ok(None),
         };
 
-        // Store handle for cancellation before waiting.
         if let Ok(mut guard) = self.active_child.lock() {
             if self.generation.load(Ordering::SeqCst) != my_gen {
                 let _ = child.kill();
@@ -138,7 +152,7 @@ impl ThumbnailerState {
             *guard = Some(child);
         }
 
-        let status = loop {
+        let (status, stderr_text) = loop {
             if self.generation.load(Ordering::SeqCst) != my_gen {
                 self.cancel_if_stale(&tmp_file);
                 return Ok(None);
@@ -154,10 +168,18 @@ impl ThumbnailerState {
             };
             match poll {
                 Ok(Some(st)) => {
+                    let mut err_buf = String::new();
                     if let Ok(mut guard) = self.active_child.lock() {
-                        *guard = None;
+                        if let Some(mut finished) = guard.take() {
+                            if !st.success() {
+                                if let Some(mut stderr) = finished.stderr.take() {
+                                    use std::io::Read;
+                                    let _ = stderr.read_to_string(&mut err_buf);
+                                }
+                            }
+                        }
                     }
-                    break st;
+                    break (st, err_buf);
                 }
                 Ok(None) => std::thread::sleep(std::time::Duration::from_millis(80)),
                 Err(_) => {
@@ -171,6 +193,11 @@ impl ThumbnailerState {
         };
 
         if !status.success() || self.generation.load(Ordering::SeqCst) != my_gen {
+            #[cfg(debug_assertions)]
+            if !stderr_text.is_empty() {
+                eprintln!("[thumbnailer] ffmpeg sprite generation failed: {}", stderr_text.trim());
+            }
+            let _ = stderr_text;
             let _ = fs::remove_file(&tmp_file);
             return Ok(None);
         }
@@ -213,7 +240,6 @@ pub fn is_ffmpeg_available() -> bool {
     })
 }
 
-/// Computes an evenly spaced sampling interval capped at `MAX_TILES` frames.
 pub fn compute_sprite_layout(duration_seconds: f64) -> (f64, u32, u32) {
     let raw_interval = (duration_seconds / MAX_TILES as f64).ceil().max(1.0);
     let interval = if duration_seconds <= 300.0 {
@@ -242,6 +268,14 @@ fn build_cache_file_path(cache_dir: &Path, video_path: &Path) -> PathBuf {
     cache_dir.join(format!("sprite_{:016x}.jpg", hasher.finish()))
 }
 
+pub fn build_tmp_cache_path(cache_file: &Path) -> PathBuf {
+    let stem = cache_file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("sprite");
+    cache_file.with_file_name(format!("{}.tmp.jpg", stem))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +289,16 @@ mod tests {
 
         let (_, long_tiles, _) = compute_sprite_layout(7200.0);
         assert!(long_tiles <= MAX_TILES);
+    }
+
+    #[test]
+    fn tmp_cache_path_preserves_jpg_extension_for_ffmpeg() {
+        let final_path = Path::new("C:/cache/sprite_0123456789abcdef.jpg");
+        let tmp_path = build_tmp_cache_path(final_path);
+        assert_eq!(
+            tmp_path,
+            Path::new("C:/cache/sprite_0123456789abcdef.tmp.jpg")
+        );
+        assert_eq!(tmp_path.extension().and_then(|e| e.to_str()), Some("jpg"));
     }
 }

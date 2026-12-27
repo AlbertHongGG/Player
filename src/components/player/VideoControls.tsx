@@ -15,6 +15,7 @@ import { formatTime } from "../../utils/time";
 import { formatSpeedDisplay } from "../../utils/playbackSpeed";
 import { Tooltip } from "../ui/Tooltip";
 import { useTimelineScrub } from "../../hooks/useTimelineScrub";
+import { mediaElementBridge } from "../../services/MediaElementBridge";
 import {
   TimelineHoverOverlay,
   type TimelineHoverHandle,
@@ -34,8 +35,24 @@ export const VideoControls: React.FC = () => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hoverRef = useRef<TimelineHoverHandle | null>(null);
+  const isPointerOverTrackRef = useRef(false);
 
-  const scrub = useTimelineScrub(currentTime, duration);
+  const handleScrubTimeChange = useCallback((time: number) => {
+    hoverRef.current?.showAtTime(time);
+  }, []);
+
+  const handleScrubEnd = useCallback(() => {
+    if (!isPointerOverTrackRef.current) {
+      hoverRef.current?.hide();
+    }
+  }, []);
+
+  const scrub = useTimelineScrub({
+    currentTime,
+    duration,
+    onScrubTimeChange: handleScrubTimeChange,
+    onScrubEnd: handleScrubEnd,
+  });
 
   const handlePlayPause = () => setIsPlaying(!isPlaying);
   const handleVolumeChange = (value: number[]) => setVolume(value[0]);
@@ -46,12 +63,24 @@ export const VideoControls: React.FC = () => {
     state.seekTo(newTime);
   };
 
-  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    hoverRef.current?.showAt(e.clientX);
+  const handlePointerEnter = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    isPointerOverTrackRef.current = true;
+    if (!mediaElementBridge.isScrubbing()) {
+      hoverRef.current?.showAtClientX(e.clientX);
+    }
   }, []);
 
-  const handleMouseLeave = useCallback(() => {
-    hoverRef.current?.hide();
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!mediaElementBridge.isScrubbing()) {
+      hoverRef.current?.showAtClientX(e.clientX);
+    }
+  }, []);
+
+  const handlePointerLeave = useCallback(() => {
+    isPointerOverTrackRef.current = false;
+    if (!mediaElementBridge.isScrubbing()) {
+      hoverRef.current?.hide();
+    }
   }, []);
 
   const handleWheel = (e: React.WheelEvent) => {
@@ -70,9 +99,9 @@ export const VideoControls: React.FC = () => {
         ref={trackRef}
         className="w-full relative flex items-center h-4"
         onWheel={handleWheel}
-        onMouseEnter={handleMouseMove}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={handleMouseLeave}
+        onPointerEnter={handlePointerEnter}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
       >
         <TimelineHoverOverlay
           ref={hoverRef}

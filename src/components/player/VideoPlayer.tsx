@@ -84,6 +84,21 @@ export const VideoPlayer: React.FC = () => {
       isSeeking: () => {
         return videoRef.current ? videoRef.current.seeking : false;
       },
+      pauseForScrub: () => {
+        const video = videoRef.current;
+        if (!video) return false;
+        const wasPlaying = !video.paused;
+        if (wasPlaying) {
+          video.pause();
+        }
+        return wasPlaying;
+      },
+      resumeAfterScrub: () => {
+        const video = videoRef.current;
+        if (video && useVideoStore.getState().isPlaying) {
+          video.play().catch(console.warn);
+        }
+      },
     };
 
     mediaElementBridge.attach(handle);
@@ -198,11 +213,18 @@ export const VideoPlayer: React.FC = () => {
               onPlaying={clearBufferingIndicator}
               onSeeked={() => {
                 clearBufferingIndicator();
-                tracker.onSeeked();
+                mediaElementBridge.notifySeeked();
+                if (!mediaElementBridge.isScrubbing()) {
+                  tracker.onSeeked();
+                }
               }}
               onWaiting={scheduleBufferingIndicator}
               onEnded={handleVideoEnded}
-              onPause={tracker.onPause}
+              onPause={() => {
+                if (!mediaElementBridge.isScrubbing()) {
+                  tracker.onPause();
+                }
+              }}
               onClick={togglePlay}
               onDoubleClick={toggleFullscreen}
               preload="auto"
