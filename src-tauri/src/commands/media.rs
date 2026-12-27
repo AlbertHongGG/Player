@@ -1,48 +1,80 @@
 use std::path::Path;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 
 use crate::domain::errors::MediaError;
 use crate::domain::media::{PlaybackSession, PlaybackSourceKind};
 use crate::fs::scanner;
+use crate::media::scope::AuthorizedMediaScope;
+use crate::media::thumbnailer::{PreviewSprite, ThumbnailerState};
 
-/// Grants Tauri's asset protocol minimal read access solely to the validated session target.
-fn grant_session_scope(app: &AppHandle, session: &PlaybackSession) -> Result<(), MediaError> {
-    let scope = app.asset_protocol_scope();
+fn grant_session_scope(scope: &AuthorizedMediaScope, session: &PlaybackSession) {
     match session.kind {
-        PlaybackSourceKind::SingleFile => {
-            scope
-                .allow_file(&session.root_path)
-                .map_err(|e| MediaError::PermissionError(e.to_string()))?;
-        }
-        PlaybackSourceKind::Folder => {
-            scope
-                .allow_directory(&session.root_path, false)
-                .map_err(|e| MediaError::PermissionError(e.to_string()))?;
-        }
+        PlaybackSourceKind::SingleFile => scope.allow_file(Path::new(&session.root_path)),
+        PlaybackSourceKind::Folder => scope.allow_directory(Path::new(&session.root_path)),
     }
-    Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_file(app: AppHandle, path: String) -> Result<PlaybackSession, MediaError> {
+pub fn open_file(
+    scope: State<'_, AuthorizedMediaScope>,
+    path: String,
+) -> Result<PlaybackSession, MediaError> {
     let session = scanner::inspect_single_file(Path::new(&path))?;
-    grant_session_scope(&app, &session)?;
+    grant_session_scope(&scope, &session);
     Ok(session)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_folder(app: AppHandle, path: String) -> Result<PlaybackSession, MediaError> {
+pub fn open_folder(
+    scope: State<'_, AuthorizedMediaScope>,
+    path: String,
+) -> Result<PlaybackSession, MediaError> {
     let session = scanner::scan_folder(Path::new(&path))?;
-    grant_session_scope(&app, &session)?;
+    grant_session_scope(&scope, &session);
     Ok(session)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_path(app: AppHandle, path: String) -> Result<PlaybackSession, MediaError> {
+pub fn open_path(
+    scope: State<'_, AuthorizedMediaScope>,
+    path: String,
+) -> Result<PlaybackSession, MediaError> {
     let session = scanner::scan_any_path(Path::new(&path))?;
-    grant_session_scope(&app, &session)?;
+    grant_session_scope(&scope, &session);
     Ok(session)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn generate_preview_sprite(
+    app: AppHandle,
+    scope: State<'_, AuthorizedMediaScope>,
+    thumbnailer: State<'_, ThumbnailerState>,
+    file_path: String,
+    duration: f64,
+) -> Result<Option<PreviewSprite>, MediaError> {
+    let target = Path::new(&file_path);
+    if !scope.is_allowed(target) {
+        return Err(MediaError::PermissionError(file_path));
+    }
+
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| MediaError::IoError(e.to_string()))?
+        .join("thumbnails");
+    scope.set_cache_dir(&cache_dir);
+
+    let thumb_state = thumbnailer.inner().clone();
+    let video_path = target.to_path_buf();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        thumb_state.generate_sprite(&video_path, &cache_dir, duration)
+    })
+    .await
+    .map_err(|e| MediaError::IoError(e.to_string()))?
+    .map_err(MediaError::IoError)
 }

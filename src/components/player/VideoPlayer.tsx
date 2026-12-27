@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useCallback } from "react";
+import React, { useRef, useEffect } from "react";
 import { Loader2, FolderOpen } from "lucide-react";
 import { useVideoStore } from "../../store/videoStore";
 import { useSettingsStore } from "../../store/settingsStore";
@@ -6,12 +6,16 @@ import { useUiStore } from "../../store/uiStore";
 import { useVideoHotkeys } from "../../hooks/useVideoHotkeys";
 import { usePlaybackTracker } from "../../hooks/usePlaybackTracker";
 import { playbackController } from "../../services/PlaybackController";
+import { mediaElementBridge, type MediaElementHandle } from "../../services/MediaElementBridge";
 import { VideoControls } from "./VideoControls";
 import { VideoEmptyState } from "./VideoEmptyState";
+
+const BUFFERING_OVERLAY_DELAY_MS = 400;
 
 export const VideoPlayer: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerWrapperRef = useRef<HTMLDivElement>(null);
+  const bufferingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     isCursorHidden,
@@ -28,43 +32,69 @@ export const VideoPlayer: React.FC = () => {
     isPlaying,
     volume,
     playbackRate,
-    seekRequest,
     isFullscreen,
     isBuffering,
     setIsPlaying,
-    setCurrentTime,
     setDuration,
-    clearSeekRequest,
     setIsBuffering,
   } = useVideoStore();
 
   const autoPlayNext = useSettingsStore((s) => s.autoPlayNext);
-
   const isControlsVisible = (!isImmersive && !isFullscreen) || isNearBottom || isBottomHovered;
 
   useVideoHotkeys({ videoRef, playerWrapperRef });
   const tracker = usePlaybackTracker({ videoRef });
 
-  const applyPendingSeek = useCallback(
-    (video: HTMLVideoElement) => {
-      const pending = useVideoStore.getState().seekRequest;
-      if (!pending || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
-
-      const maxDuration = Number.isFinite(video.duration) ? video.duration : pending.time;
-      const clamped = Math.max(0, Math.min(maxDuration, pending.time));
-      video.currentTime = clamped;
-      setCurrentTime(clamped);
-      clearSeekRequest(pending.id);
-    },
-    [setCurrentTime, clearSeekRequest]
-  );
-
-  // Apply seek request immediately if metadata is ready; otherwise deferred to onLoadedMetadata
-  useEffect(() => {
-    if (videoRef.current && seekRequest !== null) {
-      applyPendingSeek(videoRef.current);
+  const clearBufferingIndicator = () => {
+    if (bufferingTimerRef.current !== null) {
+      clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
     }
-  }, [seekRequest, applyPendingSeek]);
+    setIsBuffering(false);
+  };
+
+  const scheduleBufferingIndicator = () => {
+    if (bufferingTimerRef.current !== null) return;
+    bufferingTimerRef.current = setTimeout(() => {
+      bufferingTimerRef.current = null;
+      setIsBuffering(true);
+    }, BUFFERING_OVERLAY_DELAY_MS);
+  };
+
+  // Register direct DOM bridge so controllers and scrubbers avoid Zustand/React round-trips.
+  useEffect(() => {
+    const handle: MediaElementHandle = {
+      getSnapshot: () => {
+        const video = videoRef.current;
+        if (!video) return null;
+        return {
+          mediaSrc: video.getAttribute("src") || video.currentSrc || "",
+          currentTime: video.currentTime,
+          duration: video.duration,
+          readyState: video.readyState,
+          paused: video.paused,
+        };
+      },
+      seekImmediate: (time: number) => {
+        const video = videoRef.current;
+        if (!video || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
+        const maxDuration = Number.isFinite(video.duration) ? video.duration : time;
+        video.currentTime = Math.max(0, Math.min(maxDuration, time));
+      },
+      isSeeking: () => {
+        return videoRef.current ? videoRef.current.seeking : false;
+      },
+    };
+
+    mediaElementBridge.attach(handle);
+    return () => {
+      mediaElementBridge.detach(handle);
+      if (bufferingTimerRef.current !== null) {
+        clearTimeout(bufferingTimerRef.current);
+        bufferingTimerRef.current = null;
+      }
+    };
+  }, [mediaSrc]);
 
   // Sync play/pause
   useEffect(() => {
@@ -99,14 +129,24 @@ export const VideoPlayer: React.FC = () => {
     const video = videoRef.current;
     if (!video) return;
 
-    setDuration(video.duration);
+    const duration = video.duration;
+    setDuration(duration);
     video.defaultPlaybackRate = playbackRate;
     video.playbackRate = playbackRate;
     video.volume = volume;
-    setIsBuffering(false);
+    clearBufferingIndicator();
 
-    // Reliably apply resume/initial seek after metadata is available
-    applyPendingSeek(video);
+    const pendingResume = useVideoStore.getState().consumeInitialSeekTime();
+    if (pendingResume !== null && Number.isFinite(duration) && duration > 0) {
+      const clamped = Math.max(0, Math.min(duration, pendingResume));
+      video.currentTime = clamped;
+      useVideoStore.getState().setCurrentTime(clamped);
+    }
+
+    const filePath = useVideoStore.getState().mediaFilePath;
+    if (filePath && Number.isFinite(duration) && duration > 0) {
+      playbackController.requestPreviewSprite(filePath, duration);
+    }
 
     if (isPlaying) {
       video.play().catch(console.warn);
@@ -154,12 +194,15 @@ export const VideoPlayer: React.FC = () => {
               className="w-full h-full object-contain cursor-pointer"
               onTimeUpdate={tracker.onTimeUpdate}
               onLoadedMetadata={handleLoadedMetadata}
-              onCanPlay={() => setIsBuffering(false)}
-              onPlaying={() => setIsBuffering(false)}
-              onWaiting={() => setIsBuffering(true)}
+              onCanPlay={clearBufferingIndicator}
+              onPlaying={clearBufferingIndicator}
+              onSeeked={() => {
+                clearBufferingIndicator();
+                tracker.onSeeked();
+              }}
+              onWaiting={scheduleBufferingIndicator}
               onEnded={handleVideoEnded}
               onPause={tracker.onPause}
-              onSeeked={tracker.onSeeked}
               onClick={togglePlay}
               onDoubleClick={toggleFullscreen}
               preload="auto"
@@ -167,11 +210,8 @@ export const VideoPlayer: React.FC = () => {
             />
 
             {isBuffering && (
-              <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 z-30 pointer-events-none">
-                <Loader2 size={32} className="animate-spin text-[#facc15]" />
-                <span className="text-xs font-semibold text-gray-300 tracking-wider uppercase">
-                  載入影片中...
-                </span>
+              <div className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center gap-2 z-30 pointer-events-none">
+                <Loader2 size={28} className="animate-spin text-[#facc15]" />
               </div>
             )}
           </div>
@@ -200,7 +240,6 @@ export const VideoPlayer: React.FC = () => {
         <VideoEmptyState />
       )}
 
-      {/* Drag & Drop Overlay */}
       {isDragOver && (
         <div className="absolute inset-0 z-50 bg-black/75 backdrop-blur-sm border-2 border-dashed border-[#facc15]/80 flex flex-col items-center justify-center gap-3 pointer-events-none">
           <div className="w-16 h-16 rounded-2xl bg-[#facc15]/15 border border-[#facc15]/40 flex items-center justify-center text-[#facc15]">

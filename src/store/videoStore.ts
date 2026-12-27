@@ -1,25 +1,22 @@
 import { create } from "zustand";
+import type { PreviewSprite } from "../types/bindings";
 import {
   clampSpeed,
   stepSpeed,
   toggleNormalSpeed,
   NORMAL_PLAYBACK_SPEED,
 } from "../utils/playbackSpeed";
-
-export interface SeekRequest {
-  readonly id: number;
-  readonly time: number;
-}
-
-let seekSeq = 0;
+import { mediaElementBridge } from "../services/MediaElementBridge";
 
 interface VideoStore {
   // Ephemeral media session states (per video file)
   mediaSrc: string | null;
+  mediaFilePath: string | null;
+  initialSeekTime: number | null;
+  previewSprite: PreviewSprite | null;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
-  seekRequest: SeekRequest | null;
   isBuffering: boolean;
 
   // Player preferences (preserved across videos)
@@ -28,7 +25,13 @@ interface VideoStore {
   previousPlaybackRate: number;
   isFullscreen: boolean;
 
-  setMediaSrc: (src: string | null, initialSeekTime?: number | null) => void;
+  setMediaSource: (
+    src: string | null,
+    filePath: string | null,
+    initialSeekTime?: number | null
+  ) => void;
+  consumeInitialSeekTime: () => number | null;
+  setPreviewSprite: (sprite: PreviewSprite | null) => void;
   setIsPlaying: (isPlaying: boolean) => void;
   setCurrentTime: (time: number) => void;
   setDuration: (duration: number) => void;
@@ -37,40 +40,49 @@ interface VideoStore {
   setPreviousPlaybackRate: (rate: number) => void;
   stepPlaybackRate: (delta: number) => void;
   toggleNormalPlaybackRate: () => void;
-  requestSeek: (time: number) => void;
-  clearSeekRequest: (id?: number) => void;
+  seekTo: (time: number) => void;
   setIsFullscreen: (isFullscreen: boolean) => void;
   setIsBuffering: (isBuffering: boolean) => void;
   reset: () => void;
 }
 
-export const useVideoStore = create<VideoStore>((set) => ({
+export const useVideoStore = create<VideoStore>((set, get) => ({
   mediaSrc: null,
+  mediaFilePath: null,
+  initialSeekTime: null,
+  previewSprite: null,
   isPlaying: false,
   currentTime: 0,
   duration: 0,
   volume: 1,
   playbackRate: NORMAL_PLAYBACK_SPEED,
   previousPlaybackRate: NORMAL_PLAYBACK_SPEED,
-  seekRequest: null,
   isFullscreen: false,
   isBuffering: false,
 
-  setMediaSrc: (mediaSrc, initialSeekTime = null) => {
-    const seekRequest =
-      initialSeekTime !== null && initialSeekTime > 0
-        ? { id: ++seekSeq, time: initialSeekTime }
-        : null;
+  setMediaSource: (mediaSrc, mediaFilePath, initialSeekTime = null) => {
+    const validSeek =
+      initialSeekTime !== null && initialSeekTime > 0 ? initialSeekTime : null;
 
     set({
       mediaSrc,
-      currentTime: initialSeekTime && initialSeekTime > 0 ? initialSeekTime : 0,
+      mediaFilePath,
+      initialSeekTime: validSeek,
+      previewSprite: null,
+      currentTime: validSeek ?? 0,
       duration: 0,
       isPlaying: false,
-      seekRequest,
-      isBuffering: mediaSrc !== null,
+      isBuffering: false,
     });
   },
+  consumeInitialSeekTime: () => {
+    const pending = get().initialSeekTime;
+    if (pending !== null) {
+      set({ initialSeekTime: null });
+    }
+    return pending;
+  },
+  setPreviewSprite: (previewSprite) => set({ previewSprite }),
   setIsPlaying: (isPlaying) => set({ isPlaying }),
   setCurrentTime: (currentTime) => set({ currentTime }),
   setDuration: (duration) => set({ duration }),
@@ -91,23 +103,22 @@ export const useVideoStore = create<VideoStore>((set) => ({
         previousPlaybackRate: nextPreviousRate,
       };
     }),
-  requestSeek: (time) => set({ seekRequest: { id: ++seekSeq, time: Math.max(0, time) } }),
-  clearSeekRequest: (id) =>
-    set((state) => {
-      if (id !== undefined && state.seekRequest && state.seekRequest.id !== id) {
-        return state;
-      }
-      return { seekRequest: null };
-    }),
+  seekTo: (time) => {
+    const clamped = Math.max(0, time);
+    set({ currentTime: clamped });
+    mediaElementBridge.seekImmediate(clamped);
+  },
   setIsFullscreen: (isFullscreen) => set({ isFullscreen }),
   setIsBuffering: (isBuffering) => set({ isBuffering }),
   reset: () =>
     set({
       mediaSrc: null,
+      mediaFilePath: null,
+      initialSeekTime: null,
+      previewSprite: null,
       isPlaying: false,
       currentTime: 0,
       duration: 0,
-      seekRequest: null,
       isFullscreen: false,
       isBuffering: false,
     }),

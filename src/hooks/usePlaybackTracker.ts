@@ -1,10 +1,9 @@
 import { useEffect, useRef, useCallback } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useVideoStore } from "../store/videoStore";
-import { useSessionStore, selectActiveItem } from "../store/sessionStore";
-import { useHistoryStore } from "../store/historyStore";
-import { isTrackableSession } from "../domain/history/rules";
+import { playbackController } from "../services/PlaybackController";
 
-const THROTTLE_INTERVAL_MS = 5000;
+const PERIODIC_SAVE_INTERVAL_MS = 1500;
 
 interface UsePlaybackTrackerProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -18,57 +17,42 @@ export interface PlaybackTrackerHandlers {
   saveNow: () => void;
 }
 
+/**
+ * Delegates all persistence writes through `playbackController.flushCurrentProgress()`
+ * so there is exactly one authoritative, identity-checked save path.
+ */
 export function usePlaybackTracker({
   videoRef,
 }: UsePlaybackTrackerProps): PlaybackTrackerHandlers {
   const lastSaveTimeRef = useRef<number>(0);
   const setCurrentTime = useVideoStore((s) => s.setCurrentTime);
 
-  const saveCurrentProgress = useCallback(
-    (explicitPos?: number, explicitDur?: number) => {
-      const video = videoRef.current;
-      const sessionState = useSessionStore.getState();
-      if (!video || !isTrackableSession(sessionState.session)) return;
-
-      const currentItem = selectActiveItem(sessionState);
-      if (!currentItem) return;
-
-      const currentTime = explicitPos !== undefined ? explicitPos : video.currentTime;
-      const duration = explicitDur !== undefined ? explicitDur : video.duration;
-      if (Number.isNaN(duration) || duration <= 0) return;
-
-      useHistoryStore.getState().updateProgress(
-        sessionState.session.rootPath,
-        currentItem.id,
-        currentItem.title,
-        currentTime,
-        duration
-      );
+  const saveNow = useCallback((explicitPos?: number, explicitDur?: number) => {
+    if (playbackController.flushCurrentProgress(explicitPos, explicitDur)) {
       lastSaveTimeRef.current = Date.now();
-    },
-    [videoRef]
-  );
+    }
+  }, []);
 
   const onPause = useCallback(() => {
     const video = videoRef.current;
     if (video) {
-      saveCurrentProgress(video.currentTime, video.duration);
+      saveNow(video.currentTime, video.duration);
     }
-  }, [videoRef, saveCurrentProgress]);
+  }, [videoRef, saveNow]);
 
   const onSeeked = useCallback(() => {
     const video = videoRef.current;
     if (video) {
-      saveCurrentProgress(video.currentTime, video.duration);
+      saveNow(video.currentTime, video.duration);
     }
-  }, [videoRef, saveCurrentProgress]);
+  }, [videoRef, saveNow]);
 
   const onEnded = useCallback(() => {
     const video = videoRef.current;
     if (video) {
-      saveCurrentProgress(video.duration, video.duration);
+      saveNow(video.duration, video.duration);
     }
-  }, [videoRef, saveCurrentProgress]);
+  }, [videoRef, saveNow]);
 
   const onTimeUpdate = useCallback(() => {
     const video = videoRef.current;
@@ -76,17 +60,14 @@ export function usePlaybackTracker({
     setCurrentTime(video.currentTime);
 
     const now = Date.now();
-    if (now - lastSaveTimeRef.current >= THROTTLE_INTERVAL_MS) {
-      saveCurrentProgress(video.currentTime, video.duration);
+    if (now - lastSaveTimeRef.current >= PERIODIC_SAVE_INTERVAL_MS) {
+      saveNow(video.currentTime, video.duration);
     }
-  }, [videoRef, setCurrentTime, saveCurrentProgress]);
+  }, [videoRef, setCurrentTime, saveNow]);
 
   useEffect(() => {
     const handleFlush = () => {
-      const video = videoRef.current;
-      if (video) {
-        saveCurrentProgress(video.currentTime, video.duration);
-      }
+      playbackController.flushCurrentProgress();
     };
 
     const handleVisibilityChange = () => {
@@ -98,17 +79,37 @@ export function usePlaybackTracker({
     window.addEventListener("beforeunload", handleFlush);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
+    let unlistenClose: (() => void) | null = null;
+    let cancelled = false;
+
+    getCurrentWindow()
+      .onCloseRequested(() => {
+        handleFlush();
+      })
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlistenClose = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore in non-Tauri environments (e.g. unit tests)
+      });
+
     return () => {
+      cancelled = true;
+      unlistenClose?.();
       window.removeEventListener("beforeunload", handleFlush);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [videoRef, saveCurrentProgress]);
+  }, []);
 
   return {
     onPause,
     onSeeked,
     onEnded,
     onTimeUpdate,
-    saveNow: () => saveCurrentProgress(),
+    saveNow: () => saveNow(),
   };
 }

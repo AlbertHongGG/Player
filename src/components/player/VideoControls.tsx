@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef, useCallback } from "react";
 import { useVideoStore } from "../../store/videoStore";
 import {
   Play,
@@ -14,8 +14,11 @@ import * as Slider from "@radix-ui/react-slider";
 import { formatTime } from "../../utils/time";
 import { formatSpeedDisplay } from "../../utils/playbackSpeed";
 import { Tooltip } from "../ui/Tooltip";
-import { useTimelinePreview } from "../../hooks/useTimelinePreview";
-import { TimelinePreviewCard } from "./preview/TimelinePreviewCard";
+import { useTimelineScrub } from "../../hooks/useTimelineScrub";
+import {
+  TimelineHoverOverlay,
+  type TimelineHoverHandle,
+} from "./preview/TimelineHoverOverlay";
 
 export const VideoControls: React.FC = () => {
   const {
@@ -26,31 +29,30 @@ export const VideoControls: React.FC = () => {
     playbackRate,
     setIsPlaying,
     setVolume,
-    requestSeek,
   } = useVideoStore();
 
-  const {
-    trackRef,
-    containerRef,
-    isHovering,
-    hoverTime,
-    anchorX,
-    previewFrame,
-    isEnabled,
-    handlers,
-  } = useTimelinePreview({ duration });
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const hoverRef = useRef<TimelineHoverHandle | null>(null);
+
+  const scrub = useTimelineScrub(currentTime, duration);
 
   const handlePlayPause = () => setIsPlaying(!isPlaying);
-
   const handleVolumeChange = (value: number[]) => setVolume(value[0]);
-
-  const handleTimeChange = (value: number[]) => requestSeek(value[0]);
 
   const skipTime = (amount: number) => {
     const state = useVideoStore.getState();
     const newTime = Math.max(0, Math.min(state.currentTime + amount, state.duration));
-    state.requestSeek(newTime);
+    state.seekTo(newTime);
   };
+
+  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    hoverRef.current?.showAt(e.clientX);
+  }, []);
+
+  const handleMouseLeave = useCallback(() => {
+    hoverRef.current?.hide();
+  }, []);
 
   const handleWheel = (e: React.WheelEvent) => {
     if (e.ctrlKey) {
@@ -68,22 +70,24 @@ export const VideoControls: React.FC = () => {
         ref={trackRef}
         className="w-full relative flex items-center h-4"
         onWheel={handleWheel}
-        {...handlers}
+        onMouseEnter={handleMouseMove}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={handleMouseLeave}
       >
-        <TimelinePreviewCard
-          isVisible={isHovering && duration > 0}
-          time={hoverTime}
-          anchorX={anchorX}
-          frame={previewFrame}
-          showThumbnail={isEnabled}
+        <TimelineHoverOverlay
+          ref={hoverRef}
+          trackRef={trackRef}
+          containerRef={containerRef}
+          duration={duration}
         />
 
         <Slider.Root
           className="relative flex items-center select-none touch-none w-full h-full group/slider cursor-pointer"
-          value={[currentTime]}
+          value={[scrub.displayTime]}
           max={duration || 100}
           step={0.01}
-          onValueChange={handleTimeChange}
+          onValueChange={scrub.onValueChange}
+          onValueCommit={scrub.onValueCommit}
         >
           <Slider.Track className="bg-white/10 relative grow h-[3px] rounded-full transition-all duration-300 group-hover/slider:h-[5px] overflow-hidden">
             <Slider.Range className="absolute bg-[#facc15] h-full" />
@@ -97,15 +101,13 @@ export const VideoControls: React.FC = () => {
 
       {/* Bottom Row: Controls */}
       <div className="flex items-center justify-between w-full">
-        {/* Left: Time */}
         <div className="w-1/3 flex justify-start">
           <div className="text-[11px] font-mono tracking-widest text-white/30 text-center pointer-events-none">
-            <span className="text-white/80 font-medium">{formatTime(currentTime)}</span> /{" "}
+            <span className="text-white/80 font-medium">{formatTime(scrub.displayTime)}</span> /{" "}
             {formatTime(duration)}
           </div>
         </div>
 
-        {/* Center: Playback Controls */}
         <div className="w-1/3 flex items-center justify-center gap-3 text-white/40">
           <Tooltip content="-5s (Ctrl+←)">
             <button
@@ -157,7 +159,6 @@ export const VideoControls: React.FC = () => {
           </Tooltip>
         </div>
 
-        {/* Right: Volume Control & Speed */}
         <div className="w-1/3 flex justify-end items-center gap-3">
           {playbackRate !== 1 && (
             <Tooltip content="Reset / Toggle Normal Speed (S)" position="top">

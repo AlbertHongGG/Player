@@ -1,5 +1,10 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { commands, type MediaError, type MediaFile, type PlaybackSession } from "../types/bindings";
+import {
+  commands,
+  type MediaError,
+  type MediaFile,
+  type PlaybackSession,
+  type PreviewSprite,
+} from "../types/bindings";
 import { formatMediaError } from "../domain/media/formatters";
 import {
   getResumeTime,
@@ -7,9 +12,11 @@ import {
   resolveInitialItem,
 } from "../domain/history/rules";
 import { fileDialogService } from "./fileDialogService";
+import { mediaElementBridge, type MediaElementBridge } from "./MediaElementBridge";
+import { toMediaProtocolUrl } from "./mediaUri";
 import { getHistoryItemSync, useHistoryStore } from "../store/historyStore";
 import { useNotifyStore } from "../store/notifyStore";
-import { useSessionStore } from "../store/sessionStore";
+import { selectActiveItem, useSessionStore } from "../store/sessionStore";
 import { useUiStore } from "../store/uiStore";
 import { useVideoStore } from "../store/videoStore";
 import { formatTime } from "../utils/time";
@@ -20,33 +27,81 @@ export interface OpenSessionOptions {
 }
 
 export interface PlaybackControllerDeps {
-  openFileCmd: (path: string) => Promise<{ status: "ok"; data: PlaybackSession } | { status: "error"; error: MediaError }>;
-  openFolderCmd: (path: string) => Promise<{ status: "ok"; data: PlaybackSession } | { status: "error"; error: MediaError }>;
-  openPathCmd: (path: string) => Promise<{ status: "ok"; data: PlaybackSession } | { status: "error"; error: MediaError }>;
+  openFileCmd: (
+    path: string
+  ) => Promise<{ status: "ok"; data: PlaybackSession } | { status: "error"; error: MediaError }>;
+  openFolderCmd: (
+    path: string
+  ) => Promise<{ status: "ok"; data: PlaybackSession } | { status: "error"; error: MediaError }>;
+  openPathCmd: (
+    path: string
+  ) => Promise<{ status: "ok"; data: PlaybackSession } | { status: "error"; error: MediaError }>;
+  generateSpriteCmd: (
+    filePath: string,
+    duration: number
+  ) => Promise<
+    { status: "ok"; data: PreviewSprite | null } | { status: "error"; error: MediaError }
+  >;
   pickFile: () => Promise<string | null>;
   pickFolder: () => Promise<string | null>;
   toMediaSrc: (filePath: string) => string;
+  bridge: MediaElementBridge;
 }
 
 const defaultDeps: PlaybackControllerDeps = {
   openFileCmd: (path) => commands.openFile(path),
   openFolderCmd: (path) => commands.openFolder(path),
   openPathCmd: (path) => commands.openPath(path),
+  generateSpriteCmd: (filePath, duration) => commands.generatePreviewSprite(filePath, duration),
   pickFile: () => fileDialogService.pickVideoFile(),
   pickFolder: () => fileDialogService.pickFolder(),
-  toMediaSrc: (filePath) => convertFileSrc(filePath),
+  toMediaSrc: (filePath) => toMediaProtocolUrl(filePath),
+  bridge: mediaElementBridge,
 };
 
 /**
  * Application-layer coordinator orchestrating cross-store playback workflows.
- * Keeps individual Zustand stores decoupled and enforces the rule that
- * only folder sessions persist to history.
+ * Guarantees exact progress persistence by flushing the live `<video>` snapshot
+ * synchronously BEFORE any session or episode transition.
  */
 export class PlaybackController {
   private readonly deps: PlaybackControllerDeps;
+  private spriteRequestSeq = 0;
 
   constructor(deps: Partial<PlaybackControllerDeps> = {}) {
     this.deps = { ...defaultDeps, ...deps };
+  }
+
+  /**
+   * Synchronously persists the active folder item's exact playback timestamp.
+   * Validates that the live `<video>` element's `mediaSrc` still matches the
+   * active session item to prevent cross-session contamination.
+   */
+  public flushCurrentProgress(explicitPos?: number, explicitDur?: number): boolean {
+    const sessionState = useSessionStore.getState();
+    if (!isTrackableSession(sessionState.session)) return false;
+
+    const activeItem = selectActiveItem(sessionState);
+    const expectedSrc = useVideoStore.getState().mediaSrc;
+    if (!activeItem || !expectedSrc) return false;
+
+    const snapshot = this.deps.bridge.getSnapshot();
+    if (!snapshot) return false;
+    if (snapshot.mediaSrc !== expectedSrc) return false;
+    if (snapshot.readyState < 1) return false;
+
+    const position = explicitPos !== undefined ? explicitPos : snapshot.currentTime;
+    const duration = explicitDur !== undefined ? explicitDur : snapshot.duration;
+    if (!Number.isFinite(duration) || duration <= 0) return false;
+
+    useHistoryStore.getState().updateProgress(
+      sessionState.session.rootPath,
+      activeItem.id,
+      activeItem.title,
+      Math.max(0, Math.min(duration, position)),
+      duration
+    );
+    return true;
   }
 
   public async pickAndOpenFile(): Promise<boolean> {
@@ -74,9 +129,14 @@ export class PlaybackController {
   }
 
   private async loadSession(
-    loader: () => Promise<{ status: "ok"; data: PlaybackSession } | { status: "error"; error: MediaError }>,
+    loader: () => Promise<
+      { status: "ok"; data: PlaybackSession } | { status: "error"; error: MediaError }
+    >,
     options?: OpenSessionOptions
   ): Promise<boolean> {
+    // Capture the outgoing video's exact timestamp BEFORE any async switch or store mutation.
+    this.flushCurrentProgress();
+
     const sessionStore = useSessionStore.getState();
     const notify = useNotifyStore.getState();
 
@@ -93,6 +153,8 @@ export class PlaybackController {
         return false;
       }
 
+      // Flush once more in case playback continued while the folder was being scanned.
+      this.flushCurrentProgress();
       this.activateSession(result.data, options);
       sessionStore.setIsLoading(false);
       return true;
@@ -127,7 +189,7 @@ export class PlaybackController {
     uiStore.setSidebarTab("nowPlaying");
 
     if (initialItem) {
-      this.playItem(initialItem, { announceResume: true });
+      this.playItem(initialItem, { announceResume: true, skipFlush: true });
     } else {
       useVideoStore.getState().reset();
     }
@@ -139,8 +201,19 @@ export class PlaybackController {
 
   public playItem(
     item: MediaFile,
-    options?: { announceResume?: boolean; closeSidebarInImmersive?: boolean }
+    options?: {
+      announceResume?: boolean;
+      closeSidebarInImmersive?: boolean;
+      skipFlush?: boolean;
+    }
   ): void {
+    if (!options?.skipFlush) {
+      this.flushCurrentProgress();
+    }
+
+    // Invalidate any in-flight preview sprite response from the previous video.
+    this.spriteRequestSeq++;
+
     const session = useSessionStore.getState().session;
     const videoStore = useVideoStore.getState();
     const notify = useNotifyStore.getState();
@@ -149,9 +222,7 @@ export class PlaybackController {
 
     let resumeTime: number | null = null;
     if (isTrackableSession(session)) {
-      useHistoryStore
-        .getState()
-        .recordItemPlayed(session.rootPath, item.id, item.title);
+      useHistoryStore.getState().recordItemPlayed(session.rootPath, item.id, item.title);
 
       const historyEntry = getHistoryItemSync(session.rootPath);
       const progress = historyEntry?.itemProgressMap[item.id];
@@ -159,7 +230,7 @@ export class PlaybackController {
     }
 
     const mediaSrc = this.deps.toMediaSrc(item.filePath);
-    videoStore.setMediaSrc(mediaSrc, resumeTime);
+    videoStore.setMediaSource(mediaSrc, item.filePath, resumeTime);
     videoStore.setIsPlaying(true);
 
     if (options?.announceResume && resumeTime !== null) {
@@ -171,6 +242,23 @@ export class PlaybackController {
       if (uiStore.isImmersive && uiStore.isSidebarOpen) {
         uiStore.setSidebarOpen(false);
       }
+    }
+  }
+
+  public async requestPreviewSprite(filePath: string, duration: number): Promise<void> {
+    if (!filePath || !Number.isFinite(duration) || duration <= 0) return;
+
+    const seq = ++this.spriteRequestSeq;
+    try {
+      const res = await this.deps.generateSpriteCmd(filePath, duration);
+      if (seq !== this.spriteRequestSeq) return;
+      if (useVideoStore.getState().mediaFilePath !== filePath) return;
+
+      if (res.status === "ok" && res.data) {
+        useVideoStore.getState().setPreviewSprite(res.data);
+      }
+    } catch {
+      // Silently stay on smart fallback preview engine if sprite generation fails.
     }
   }
 
@@ -202,6 +290,8 @@ export class PlaybackController {
   }
 
   public closeSession(): void {
+    this.flushCurrentProgress();
+    this.spriteRequestSeq++;
     useSessionStore.getState().clear();
     useVideoStore.getState().reset();
   }

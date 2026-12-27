@@ -5,5 +5,6 @@ pub fn create_builder() -> tauri_specta::Builder<tauri::Wry> {
         media::open_file,
         media::open_folder,
         media::open_path,
+        media::generate_preview_sprite,
     ])
 }

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybackSession } from "../types/bindings";
 import { PlaybackController } from "./PlaybackController";
+import { MediaElementBridge, type MediaElementHandle } from "./MediaElementBridge";
 import { useHistoryStore } from "../store/historyStore";
 import { useSessionStore } from "../store/sessionStore";
 import { useVideoStore } from "../store/videoStore";
@@ -21,16 +22,16 @@ const singleSession: PlaybackSession = {
   ],
 };
 
-const folderSession: PlaybackSession = {
+const folderA: PlaybackSession = {
   kind: "folder",
-  rootPath: "C:/Videos/Series",
-  title: "Series",
+  rootPath: "C:/Videos/SeriesA",
+  title: "SeriesA",
   items: [
     {
       id: "01.mp4",
       title: "01",
       fileName: "01.mp4",
-      filePath: "C:/Videos/Series/01.mp4",
+      filePath: "C:/Videos/SeriesA/01.mp4",
       extension: "mp4",
       fileSize: 1000,
     },
@@ -38,9 +39,25 @@ const folderSession: PlaybackSession = {
       id: "02.mp4",
       title: "02",
       fileName: "02.mp4",
-      filePath: "C:/Videos/Series/02.mp4",
+      filePath: "C:/Videos/SeriesA/02.mp4",
       extension: "mp4",
       fileSize: 2000,
+    },
+  ],
+};
+
+const folderB: PlaybackSession = {
+  kind: "folder",
+  rootPath: "C:/Videos/SeriesB",
+  title: "SeriesB",
+  items: [
+    {
+      id: "01.mp4",
+      title: "01",
+      fileName: "01.mp4",
+      filePath: "C:/Videos/SeriesB/01.mp4",
+      extension: "mp4",
+      fileSize: 3000,
     },
   ],
 };
@@ -55,45 +72,79 @@ describe("PlaybackController", () => {
   it("plays a single file without persisting it to history", async () => {
     const controller = new PlaybackController({
       openFileCmd: vi.fn(async () => ({ status: "ok" as const, data: singleSession })),
-      toMediaSrc: (p) => `asset://${p}`,
+      toMediaSrc: (p) => `media://${p}`,
     });
 
     const ok = await controller.openFile("C:/Videos/movie.mp4");
     expect(ok).toBe(true);
     expect(useSessionStore.getState().session?.kind).toBe("singleFile");
-    expect(useVideoStore.getState().mediaSrc).toBe("asset://C:/Videos/movie.mp4");
+    expect(useVideoStore.getState().mediaSrc).toBe("media://C:/Videos/movie.mp4");
     expect(useHistoryStore.getState().allIds).toEqual([]);
   });
 
-  it("records folder sessions in history and resumes saved episode and position", async () => {
+  it("flushes live video timestamp transactionally before switching folders", async () => {
+    const bridge = new MediaElementBridge();
+    let liveTime = 0;
+    const handle: MediaElementHandle = {
+      getSnapshot: () => {
+        const src = useVideoStore.getState().mediaSrc;
+        if (!src) return null;
+        return {
+          mediaSrc: src,
+          currentTime: liveTime,
+          duration: 1200,
+          readyState: 4,
+          paused: false,
+        };
+      },
+      seekImmediate: (t) => {
+        liveTime = t;
+      },
+      isSeeking: () => false,
+    };
+    bridge.attach(handle);
+
     const controller = new PlaybackController({
-      openFolderCmd: vi.fn(async () => ({ status: "ok" as const, data: folderSession })),
-      toMediaSrc: (p) => `asset://${p}`,
+      bridge,
+      openFolderCmd: vi.fn(async (path: string) => ({
+        status: "ok" as const,
+        data: path === folderA.rootPath ? folderA : folderB,
+      })),
+      toMediaSrc: (p) => `media://${p}`,
     });
 
-    // Seed saved history on episode 2 at 345 seconds
-    useHistoryStore.getState().recordFolderLoaded("C:/Videos/Series", "Series", 2);
-    useHistoryStore.getState().updateProgress("C:/Videos/Series", "02.mp4", "02", 345, 1200);
+    // Open SeriesA and advance live playback to 123.45s without pausing
+    await controller.openFolder(folderA.rootPath);
+    liveTime = 123.45;
 
-    const ok = await controller.openFolder("C:/Videos/Series");
-    expect(ok).toBe(true);
-    expect(useSessionStore.getState().activeItemId).toBe("02.mp4");
-    expect(useVideoStore.getState().mediaSrc).toBe("asset://C:/Videos/Series/02.mp4");
-    expect(useVideoStore.getState().seekRequest?.time).toBe(345);
+    // Immediately switch to SeriesB — must flush 123.45s into SeriesA!
+    await controller.openFolder(folderB.rootPath);
+    expect(
+      useHistoryStore.getState().byId[folderA.rootPath].itemProgressMap["01.mp4"].position
+    ).toBe(123.45);
+
+    // Advance SeriesB to 456.78s and switch back to SeriesA
+    liveTime = 456.78;
+    await controller.openFolder(folderA.rootPath);
+
+    expect(
+      useHistoryStore.getState().byId[folderB.rootPath].itemProgressMap["01.mp4"].position
+    ).toBe(456.78);
+    expect(useVideoStore.getState().initialSeekTime).toBe(123.45);
   });
 
   it("auto-advances to the next episode when the last watched one is completed", async () => {
     const controller = new PlaybackController({
-      openFolderCmd: vi.fn(async () => ({ status: "ok" as const, data: folderSession })),
-      toMediaSrc: (p) => `asset://${p}`,
+      openFolderCmd: vi.fn(async () => ({ status: "ok" as const, data: folderA })),
+      toMediaSrc: (p) => `media://${p}`,
     });
 
-    useHistoryStore.getState().recordFolderLoaded("C:/Videos/Series", "Series", 2);
-    useHistoryStore.getState().updateProgress("C:/Videos/Series", "01.mp4", "01", 1190, 1200);
+    useHistoryStore.getState().recordFolderLoaded(folderA.rootPath, folderA.title, 2);
+    useHistoryStore.getState().updateProgress(folderA.rootPath, "01.mp4", "01", 1190, 1200);
 
-    await controller.openFolder("C:/Videos/Series");
+    await controller.openFolder(folderA.rootPath);
     expect(useSessionStore.getState().activeItemId).toBe("02.mp4");
-    expect(useVideoStore.getState().seekRequest).toBeNull();
+    expect(useVideoStore.getState().initialSeekTime).toBeNull();
   });
 
   it("handles errors gracefully without crashing", async () => {

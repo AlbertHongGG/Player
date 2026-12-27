@@ -3,15 +3,19 @@ import { computeContainRect, getPreviewBucketTime } from "./timelineGeometry";
 export const PREVIEW_WIDTH = 160;
 export const PREVIEW_HEIGHT = 90;
 const MAX_CACHE_ENTRIES = 120;
+const PREWARM_TARGET_SAMPLES = 24;
+const PREWARM_INTERVAL_MS = 350;
+const SEEK_DEBOUNCE_MS = 35;
 
 export type PreviewFrameListener = (canvas: HTMLCanvasElement, bucketTime: number) => void;
 
 /**
- * Local offscreen-video thumbnail preview engine.
+ * Smart local offscreen-video fallback preview engine (used when system FFmpeg is unavailable).
  *
- * Uses a muted, independent HTMLVideoElement and a bounded LRU cache of
- * offscreen HTMLCanvasElement frames drawn exclusively via `drawImage()`
- * (zero CORS/taint issues, zero FFmpeg dependency, zero HTTP server).
+ * Key optimizations:
+ * 1. Decoder Yielding: immediately pauses offscreen decoding while the main video scrubs or seeks.
+ * 2. Idle Pre-warming: gently samples evenly spaced frames across the timeline during playback.
+ * 3. Debounced Latest-Wins scheduling: prevents wasted mid-sweep GOP decodes.
  */
 export class LocalMediaPreviewEngine {
   private readonly video: HTMLVideoElement;
@@ -24,9 +28,14 @@ export class LocalMediaPreviewEngine {
   private isDisposed = false;
   private isMetadataReady = false;
   private isSeeking = false;
+  private isPausedForMain = false;
   private activeBucket: number | null = null;
   private pendingBucket: number | null = null;
   private durationHint = 0;
+
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private prewarmTimer: ReturnType<typeof setTimeout> | null = null;
+  private prewarmQueue: number[] = [];
 
   constructor(
     src: string,
@@ -57,9 +66,43 @@ export class LocalMediaPreviewEngine {
   }
 
   /**
-   * Requests a preview frame for the given playback time.
+   * Yields the hardware decoder to the main `<video>` while scrubbing or seeking.
+   */
+  public setPaused(paused: boolean): void {
+    this.isPausedForMain = paused;
+    if (paused) {
+      this.clearDebounce();
+      this.clearPrewarmTimer();
+    } else {
+      this.pumpSeekQueue();
+      this.schedulePrewarm();
+    }
+  }
+
+  /**
+   * Schedules low-priority background sampling across the full timeline.
+   */
+  public startPrewarm(duration: number): void {
+    if (this.isDisposed || !Number.isFinite(duration) || duration <= 0) return;
+    this.durationHint = duration;
+    if (this.prewarmQueue.length > 0) return;
+
+    const count = Math.min(PREWARM_TARGET_SAMPLES, Math.max(4, Math.floor(duration / 5)));
+    const step = duration / count;
+    const seen = new Set<number>();
+    for (let i = 0; i < count; i++) {
+      const bucket = getPreviewBucketTime(i * step, duration);
+      if (!seen.has(bucket) && !this.cache.has(bucket)) {
+        seen.add(bucket);
+        this.prewarmQueue.push(bucket);
+      }
+    }
+    this.schedulePrewarm();
+  }
+
+  /**
    * Returns a cached frame immediately on hit, or the nearest cached frame as a
-   * flicker-free placeholder while scheduling a Latest-Wins seek.
+   * flicker-free placeholder while scheduling a debounced Latest-Wins seek.
    */
   public requestFrame(time: number, duration: number): HTMLCanvasElement | null {
     if (this.isDisposed || duration <= 0) return null;
@@ -68,14 +111,19 @@ export class LocalMediaPreviewEngine {
     const bucket = getPreviewBucketTime(time, duration);
     const hit = this.cache.get(bucket);
     if (hit) {
-      // Refresh LRU position
       this.cache.delete(bucket);
       this.cache.set(bucket, hit);
       return hit;
     }
 
     this.pendingBucket = bucket;
-    this.pumpSeekQueue();
+    this.clearDebounce();
+    if (!this.isPausedForMain) {
+      this.debounceTimer = setTimeout(() => {
+        this.debounceTimer = null;
+        this.pumpSeekQueue();
+      }, SEEK_DEBOUNCE_MS);
+    }
 
     return this.findNearestCachedFrame(bucket);
   }
@@ -84,7 +132,11 @@ export class LocalMediaPreviewEngine {
     if (this.isDisposed) return;
     this.isDisposed = true;
 
+    this.clearDebounce();
+    this.clearPrewarmTimer();
+    this.prewarmQueue = [];
     this.listeners.clear();
+
     this.video.removeEventListener("loadedmetadata", this.handleLoadedMetadata);
     this.video.removeEventListener("seeked", this.handleSeeked);
     this.video.removeEventListener("error", this.handleError);
@@ -101,7 +153,11 @@ export class LocalMediaPreviewEngine {
   private readonly handleLoadedMetadata = (): void => {
     if (this.isDisposed) return;
     this.isMetadataReady = true;
+    if (Number.isFinite(this.video.duration) && this.video.duration > 0) {
+      this.durationHint = this.video.duration;
+    }
     this.pumpSeekQueue();
+    this.schedulePrewarm();
   };
 
   private readonly handleSeeked = (): void => {
@@ -118,7 +174,10 @@ export class LocalMediaPreviewEngine {
       }
     }
 
-    this.pumpSeekQueue();
+    if (!this.isPausedForMain) {
+      this.pumpSeekQueue();
+      this.schedulePrewarm();
+    }
   };
 
   private readonly handleError = (): void => {
@@ -128,17 +187,60 @@ export class LocalMediaPreviewEngine {
   };
 
   private pumpSeekQueue(): void {
-    if (this.isDisposed || !this.isMetadataReady || this.isSeeking) return;
-    if (this.pendingBucket === null) return;
+    if (
+      this.isDisposed ||
+      !this.isMetadataReady ||
+      this.isSeeking ||
+      this.isPausedForMain
+    ) {
+      return;
+    }
 
-    const targetBucket = this.pendingBucket;
+    let targetBucket: number | null = this.pendingBucket;
     this.pendingBucket = null;
 
+    if (targetBucket === null) return;
     if (this.cache.has(targetBucket)) return;
 
-    const maxDuration = Number.isFinite(this.video.duration) && this.video.duration > 0
-      ? this.video.duration
-      : this.durationHint;
+    this.executeSeek(targetBucket);
+  }
+
+  private schedulePrewarm(): void {
+    if (
+      this.isDisposed ||
+      this.isPausedForMain ||
+      this.isSeeking ||
+      this.prewarmTimer !== null ||
+      this.prewarmQueue.length === 0
+    ) {
+      return;
+    }
+
+    this.prewarmTimer = setTimeout(() => {
+      this.prewarmTimer = null;
+      if (this.isDisposed || this.isPausedForMain || this.isSeeking || !this.isMetadataReady) {
+        return;
+      }
+      // Always prioritize user hover requests over idle pre-warming.
+      if (this.pendingBucket !== null) {
+        this.pumpSeekQueue();
+        return;
+      }
+      while (this.prewarmQueue.length > 0) {
+        const nextBucket = this.prewarmQueue.shift()!;
+        if (!this.cache.has(nextBucket)) {
+          this.executeSeek(nextBucket);
+          break;
+        }
+      }
+    }, PREWARM_INTERVAL_MS);
+  }
+
+  private executeSeek(targetBucket: number): void {
+    const maxDuration =
+      Number.isFinite(this.video.duration) && this.video.duration > 0
+        ? this.video.duration
+        : this.durationHint;
     if (maxDuration <= 0) return;
 
     const clampedTime = Math.max(0, Math.min(maxDuration - 0.05, targetBucket));
@@ -206,5 +308,19 @@ export class LocalMediaPreviewEngine {
     }
 
     return bestCanvas;
+  }
+
+  private clearDebounce(): void {
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+  }
+
+  private clearPrewarmTimer(): void {
+    if (this.prewarmTimer !== null) {
+      clearTimeout(this.prewarmTimer);
+      this.prewarmTimer = null;
+    }
   }
 }
