@@ -3,6 +3,7 @@ import { Loader2, FolderOpen } from "lucide-react";
 import { useVideoStore } from "../../store/videoStore";
 import { useSettingsStore } from "../../store/settingsStore";
 import { useUiStore } from "../../store/uiStore";
+import { useNotifyStore } from "../../store/notifyStore";
 import { useVideoHotkeys } from "../../hooks/useVideoHotkeys";
 import { usePlaybackTracker } from "../../hooks/usePlaybackTracker";
 import { playbackController } from "../../services/PlaybackController";
@@ -17,27 +18,23 @@ export const VideoPlayer: React.FC = () => {
   const playerWrapperRef = useRef<HTMLDivElement>(null);
   const bufferingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const {
-    isCursorHidden,
-    isNearBottom,
-    isBottomHovered,
-    setIsBottomHovered,
-    isSidebarOpen,
-    isImmersive,
-    isDragOver,
-  } = useUiStore();
+  const isCursorHidden = useUiStore((s) => s.isCursorHidden);
+  const isNearBottom = useUiStore((s) => s.isNearBottom);
+  const isBottomHovered = useUiStore((s) => s.isBottomHovered);
+  const setIsBottomHovered = useUiStore((s) => s.setIsBottomHovered);
+  const isSidebarOpen = useUiStore((s) => s.isSidebarOpen);
+  const isImmersive = useUiStore((s) => s.isImmersive);
+  const isDragOver = useUiStore((s) => s.isDragOver);
 
-  const {
-    mediaSrc,
-    isPlaying,
-    volume,
-    playbackRate,
-    isFullscreen,
-    isBuffering,
-    setIsPlaying,
-    setDuration,
-    setIsBuffering,
-  } = useVideoStore();
+  const mediaSrc = useVideoStore((s) => s.mediaSrc);
+  const isPlaying = useVideoStore((s) => s.isPlaying);
+  const volume = useVideoStore((s) => s.volume);
+  const playbackRate = useVideoStore((s) => s.playbackRate);
+  const isFullscreen = useVideoStore((s) => s.isFullscreen);
+  const isBuffering = useVideoStore((s) => s.isBuffering);
+  const setIsPlaying = useVideoStore((s) => s.setIsPlaying);
+  const setDuration = useVideoStore((s) => s.setDuration);
+  const setIsBuffering = useVideoStore((s) => s.setIsBuffering);
 
   const autoPlayNext = useSettingsStore((s) => s.autoPlayNext);
   const isControlsVisible = (!isImmersive && !isFullscreen) || isNearBottom || isBottomHovered;
@@ -109,7 +106,7 @@ export const VideoPlayer: React.FC = () => {
         bufferingTimerRef.current = null;
       }
     };
-  }, [mediaSrc]);
+  }, []);
 
   // Sync play/pause
   useEffect(() => {
@@ -168,6 +165,14 @@ export const VideoPlayer: React.FC = () => {
     }
   };
 
+  const handleVideoError = () => {
+    clearBufferingIndicator();
+    setIsPlaying(false);
+    useNotifyStore
+      .getState()
+      .show("無法解碼此影片檔案（可能包含瀏覽器不支援的編碼格式或檔案已損毀）", "error");
+  };
+
   const handleVideoEnded = () => {
     setIsPlaying(false);
     tracker.onEnded();
@@ -219,6 +224,7 @@ export const VideoPlayer: React.FC = () => {
                 }
               }}
               onWaiting={scheduleBufferingIndicator}
+              onError={handleVideoError}
               onEnded={handleVideoEnded}
               onPause={() => {
                 if (!mediaElementBridge.isScrubbing()) {

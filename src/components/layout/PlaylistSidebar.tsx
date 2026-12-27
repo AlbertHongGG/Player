@@ -11,12 +11,10 @@ import { HistoryListView } from "./sidebar/HistoryListView";
 export const PlaylistSidebar: React.FC = () => {
   const session = useSessionStore((s) => s.session);
 
-  const {
-    isSidebarOpen,
-    isImmersive,
-    sidebarTab,
-    setSidebarTab,
-  } = useUiStore();
+  const isSidebarOpen = useUiStore((s) => s.isSidebarOpen);
+  const isImmersive = useUiStore((s) => s.isImmersive);
+  const sidebarTab = useUiStore((s) => s.sidebarTab);
+  const setSidebarTab = useUiStore((s) => s.setSidebarTab);
 
   const historyCount = useHistoryCount();
 

@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useRef, useState, forwardRef, us
 import { useSettingsStore } from "../../../store/settingsStore";
 import { useVideoStore } from "../../../store/videoStore";
 import { mediaElementBridge } from "../../../services/MediaElementBridge";
+import { playbackController } from "../../../services/PlaybackController";
 import { toMediaProtocolUrl } from "../../../services/mediaUri";
 import {
   LocalMediaPreviewEngine,
@@ -39,6 +40,7 @@ export const TimelineHoverOverlay = forwardRef<TimelineHoverHandle, TimelineHove
   ({ trackRef, containerRef, duration }, ref) => {
     const isEnabled = useSettingsStore((s) => s.enableTimelineHoverPreview);
     const mediaSrc = useVideoStore((s) => s.mediaSrc);
+    const mediaFilePath = useVideoStore((s) => s.mediaFilePath);
     const previewSprite = useVideoStore((s) => s.previewSprite);
 
     const cardRef = useRef<HTMLDivElement | null>(null);
@@ -67,6 +69,13 @@ export const TimelineHoverOverlay = forwardRef<TimelineHoverHandle, TimelineHove
         ctx.drawImage(source, 0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT);
       }
     }, []);
+
+    // Request sprite generation on-demand if user re-enables timeline preview mid-playback.
+    useEffect(() => {
+      if (isEnabled && mediaFilePath && !previewSprite && duration > 0) {
+        playbackController.requestPreviewSprite(mediaFilePath, duration);
+      }
+    }, [isEnabled, mediaFilePath, previewSprite, duration]);
 
     // Preload FFmpeg sprite sheet into browser image cache immediately on arrival.
     useEffect(() => {

@@ -5,12 +5,13 @@ use std::sync::{Arc, RwLock};
 
 #[derive(Default)]
 struct ScopeInner {
-    allowed_files: HashSet<PathBuf>,
-    allowed_dirs: HashSet<PathBuf>,
+    active_files: HashSet<PathBuf>,
     cache_dir: Option<PathBuf>,
 }
 
 /// Thread-safe minimum-privilege whitelist for the asynchronous `media://` protocol.
+/// Only the currently active playback session's validated video files and JPEG thumbnails
+/// inside the app cache directory are readable.
 #[derive(Clone, Default)]
 pub struct AuthorizedMediaScope {
     inner: Arc<RwLock<ScopeInner>>,
@@ -21,17 +22,19 @@ impl AuthorizedMediaScope {
         Self::default()
     }
 
-    pub fn allow_file(&self, path: &Path) {
-        let canonical = canonical_or_raw(path);
+    /// Atomically replaces the authorized file list for the active playback session,
+    /// revoking access to any previously opened files or folders.
+    pub fn replace_session_files<I, P>(&self, paths: I)
+    where
+        I: IntoIterator<Item = P>,
+        P: AsRef<Path>,
+    {
+        let next: HashSet<PathBuf> = paths
+            .into_iter()
+            .map(|p| canonical_or_raw(p.as_ref()))
+            .collect();
         if let Ok(mut guard) = self.inner.write() {
-            guard.allowed_files.insert(canonical);
-        }
-    }
-
-    pub fn allow_directory(&self, dir: &Path) {
-        let canonical = canonical_or_raw(dir);
-        if let Ok(mut guard) = self.inner.write() {
-            guard.allowed_dirs.insert(canonical);
+            guard.active_files = next;
         }
     }
 
@@ -52,17 +55,19 @@ impl AuthorizedMediaScope {
         let Ok(guard) = self.inner.read() else {
             return false;
         };
-        if guard.allowed_files.contains(&canonical) {
+        if guard.active_files.contains(&canonical) {
             return true;
-        }
-        if let Some(parent) = canonical.parent() {
-            if guard.allowed_dirs.contains(parent) {
-                return true;
-            }
         }
         if let Some(ref cache_dir) = guard.cache_dir {
             if canonical.starts_with(cache_dir) {
-                return true;
+                let is_jpg = canonical
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("jpg"))
+                    .unwrap_or(false);
+                if is_jpg {
+                    return true;
+                }
             }
         }
         false
@@ -80,38 +85,33 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn allows_only_authorized_files_top_level_dirs_and_cache() {
-        let allowed_dir = tempdir().unwrap();
-        let other_dir = tempdir().unwrap();
+    fn replaces_session_files_atomically_and_restricts_cache_to_jpg() {
+        let folder_a = tempdir().unwrap();
+        let folder_b = tempdir().unwrap();
         let cache_dir = tempdir().unwrap();
 
-        let video_in_dir = allowed_dir.path().join("01.mp4");
-        let nested_dir = allowed_dir.path().join("nested");
-        fs::create_dir(&nested_dir).unwrap();
-        let nested_video = nested_dir.join("sp.mp4");
-        let single_file = other_dir.path().join("single.mp4");
-        let forbidden_file = other_dir.path().join("secret.mp4");
-        let cached_thumb = cache_dir.path().join("thumb.jpg");
+        let video_a = folder_a.path().join("01.mp4");
+        let secret_a = folder_a.path().join("notes.txt");
+        let video_b = folder_b.path().join("02.mp4");
+        let cache_jpg = cache_dir.path().join("sprite_1.jpg");
+        let cache_txt = cache_dir.path().join("other.txt");
 
-        for p in [
-            &video_in_dir,
-            &nested_video,
-            &single_file,
-            &forbidden_file,
-            &cached_thumb,
-        ] {
+        for p in [&video_a, &secret_a, &video_b, &cache_jpg, &cache_txt] {
             File::create(p).unwrap();
         }
 
         let scope = AuthorizedMediaScope::new();
-        scope.allow_directory(allowed_dir.path());
-        scope.allow_file(&single_file);
         scope.set_cache_dir(cache_dir.path());
+        scope.replace_session_files([&video_a]);
 
-        assert!(scope.is_allowed(&video_in_dir));
-        assert!(scope.is_allowed(&single_file));
-        assert!(scope.is_allowed(&cached_thumb));
-        assert!(!scope.is_allowed(&nested_video));
-        assert!(!scope.is_allowed(&forbidden_file));
+        assert!(scope.is_allowed(&video_a));
+        assert!(!scope.is_allowed(&secret_a));
+        assert!(scope.is_allowed(&cache_jpg));
+        assert!(!scope.is_allowed(&cache_txt));
+
+        // Switching to folder_b revokes folder_a automatically
+        scope.replace_session_files([&video_b]);
+        assert!(!scope.is_allowed(&video_a));
+        assert!(scope.is_allowed(&video_b));
     }
 }

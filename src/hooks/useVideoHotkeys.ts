@@ -7,17 +7,13 @@ interface UseVideoHotkeysProps {
 }
 
 export function useVideoHotkeys({ videoRef, playerWrapperRef }: UseVideoHotkeysProps) {
-  const { isPlaying, setIsPlaying, setCurrentTime } = useVideoStore();
-
   const scrubTargetTime = useRef<number | null>(null);
   const scrubAnimationFrame = useRef<number | null>(null);
   const lastSyncTime = useRef(0);
 
-  // Sync fullscreen state with HTML5 fullscreen API
   useEffect(() => {
     const handleFullscreenChange = () => {
-      const isFs = !!document.fullscreenElement;
-      useVideoStore.getState().setIsFullscreen(isFs);
+      useVideoStore.getState().setIsFullscreen(!!document.fullscreenElement);
     };
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     return () => {
@@ -27,7 +23,6 @@ export function useVideoHotkeys({ videoRef, playerWrapperRef }: UseVideoHotkeysP
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore when focused inside input/textarea
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
@@ -36,8 +31,7 @@ export function useVideoHotkeys({ videoRef, playerWrapperRef }: UseVideoHotkeysP
         return;
       }
 
-      // --- Fullscreen Toggle (Player container level) ---
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         if (!document.fullscreenElement) {
           playerWrapperRef.current?.requestFullscreen().catch(console.error);
@@ -53,35 +47,34 @@ export function useVideoHotkeys({ videoRef, playerWrapperRef }: UseVideoHotkeysP
         return;
       }
 
-      // --- 2. Video Playback Shortcuts (Require mounted <video>) ---
-      if (!videoRef.current) return;
+      const video = videoRef.current;
+      if (!video) return;
 
       const state = useVideoStore.getState();
+      const hasModifier = e.ctrlKey || e.metaKey || e.altKey;
 
-      if (e.code === "Space") {
+      if (e.code === "Space" && !hasModifier) {
         e.preventDefault();
-        setIsPlaying(!state.isPlaying);
+        state.setIsPlaying(!state.isPlaying);
         return;
       }
 
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        const step = e.ctrlKey || e.metaKey ? 5 : 1;
-        const newTime = Math.max(0, videoRef.current.currentTime - step);
-        videoRef.current.currentTime = newTime;
-        setCurrentTime(newTime);
-        return;
-      }
-
-      if (e.key === "ArrowRight") {
+      if (e.key === "ArrowLeft" && !e.altKey) {
         e.preventDefault();
         const step = e.ctrlKey || e.metaKey ? 5 : 1;
-        const maxDuration = state.duration || videoRef.current.duration || 0;
-        const newTime = Math.min(maxDuration, videoRef.current.currentTime + step);
-        videoRef.current.currentTime = newTime;
-        setCurrentTime(newTime);
+        state.seekTo(Math.max(0, video.currentTime - step));
         return;
       }
+
+      if (e.key === "ArrowRight" && !e.altKey) {
+        e.preventDefault();
+        const step = e.ctrlKey || e.metaKey ? 5 : 1;
+        const maxDuration = state.duration || video.duration || 0;
+        state.seekTo(Math.min(maxDuration, video.currentTime + step));
+        return;
+      }
+
+      if (hasModifier) return;
 
       if (e.key === "a" || e.key === "A") {
         state.stepPlaybackRate(-0.1);
@@ -98,21 +91,21 @@ export function useVideoHotkeys({ videoRef, playerWrapperRef }: UseVideoHotkeysP
         return;
       }
 
-      // Frame-by-frame scrubbing
+      // Frame-by-frame scrubbing (1/30s)
       if (e.key === "," || e.key === "<" || e.key === "." || e.key === ">") {
-        if (isPlaying) {
-          setIsPlaying(false);
+        if (state.isPlaying) {
+          state.setIsPlaying(false);
         }
 
         if (scrubTargetTime.current === null) {
-          scrubTargetTime.current = videoRef.current.currentTime;
+          scrubTargetTime.current = video.currentTime;
         }
 
         if (e.key === "," || e.key === "<") {
           scrubTargetTime.current = Math.max(0, scrubTargetTime.current - 1 / 30);
         } else {
           scrubTargetTime.current = Math.min(
-            videoRef.current.duration,
+            video.duration || state.duration || 0,
             scrubTargetTime.current + 1 / 30
           );
         }
@@ -125,7 +118,7 @@ export function useVideoHotkeys({ videoRef, playerWrapperRef }: UseVideoHotkeysP
 
               const now = performance.now();
               if (now - lastSyncTime.current > 100) {
-                setCurrentTime(target);
+                useVideoStore.getState().setCurrentTime(target);
                 lastSyncTime.current = now;
               }
             }
@@ -143,7 +136,7 @@ export function useVideoHotkeys({ videoRef, playerWrapperRef }: UseVideoHotkeysP
           scrubAnimationFrame.current = null;
         }
         if (videoRef.current) {
-          setCurrentTime(videoRef.current.currentTime);
+          useVideoStore.getState().setCurrentTime(videoRef.current.currentTime);
         }
       }
     };
@@ -154,5 +147,5 @@ export function useVideoHotkeys({ videoRef, playerWrapperRef }: UseVideoHotkeysP
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [isPlaying, setIsPlaying, setCurrentTime, videoRef, playerWrapperRef]);
+  }, [videoRef, playerWrapperRef]);
 }

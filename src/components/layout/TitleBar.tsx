@@ -12,16 +12,14 @@ export const TitleBar: React.FC = () => {
   const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
   const appWindow = getCurrentWindow();
 
-  const {
-    isSidebarOpen,
-    toggleSidebar,
-    isImmersive,
-    toggleImmersive,
-    isNearTop,
-    isTopHovered,
-    setIsTopHovered,
-  } = useUiStore();
-  const { show } = useNotifyStore();
+  const isSidebarOpen = useUiStore((s) => s.isSidebarOpen);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const isImmersive = useUiStore((s) => s.isImmersive);
+  const toggleImmersive = useUiStore((s) => s.toggleImmersive);
+  const isNearTop = useUiStore((s) => s.isNearTop);
+  const isTopHovered = useUiStore((s) => s.isTopHovered);
+  const setIsTopHovered = useUiStore((s) => s.setIsTopHovered);
+  const show = useNotifyStore((s) => s.show);
 
   const isVisible = !isImmersive || isNearTop || isTopHovered || isImportMenuOpen;
 
@@ -35,12 +33,24 @@ export const TitleBar: React.FC = () => {
     };
     checkMaximized();
 
-    const unlisten = appWindow.onResized(() => {
-      checkMaximized();
-    });
+    let cancelled = false;
+    let unlistenFn: (() => void) | null = null;
+
+    appWindow
+      .onResized(() => {
+        checkMaximized();
+      })
+      .then((f) => {
+        if (cancelled) {
+          f();
+        } else {
+          unlistenFn = f;
+        }
+      });
 
     return () => {
-      unlisten.then((f) => f());
+      cancelled = true;
+      unlistenFn?.();
     };
   }, []);
 

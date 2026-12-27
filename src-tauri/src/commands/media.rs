@@ -1,27 +1,27 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
 
 use crate::domain::errors::MediaError;
-use crate::domain::media::{PlaybackSession, PlaybackSourceKind};
+use crate::domain::media::PlaybackSession;
 use crate::fs::scanner;
 use crate::media::scope::AuthorizedMediaScope;
 use crate::media::thumbnailer::{PreviewSprite, ThumbnailerState};
 
-fn grant_session_scope(scope: &AuthorizedMediaScope, session: &PlaybackSession) {
-    match session.kind {
-        PlaybackSourceKind::SingleFile => scope.allow_file(Path::new(&session.root_path)),
-        PlaybackSourceKind::Folder => scope.allow_directory(Path::new(&session.root_path)),
-    }
+fn apply_session_scope(scope: &AuthorizedMediaScope, session: &PlaybackSession) {
+    let files = session.items.iter().map(|item| PathBuf::from(&item.file_path));
+    scope.replace_session_files(files);
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn open_file(
     scope: State<'_, AuthorizedMediaScope>,
+    thumbnailer: State<'_, ThumbnailerState>,
     path: String,
 ) -> Result<PlaybackSession, MediaError> {
+    thumbnailer.cancel_active();
     let session = scanner::inspect_single_file(Path::new(&path))?;
-    grant_session_scope(&scope, &session);
+    apply_session_scope(&scope, &session);
     Ok(session)
 }
 
@@ -29,10 +29,12 @@ pub fn open_file(
 #[specta::specta]
 pub fn open_folder(
     scope: State<'_, AuthorizedMediaScope>,
+    thumbnailer: State<'_, ThumbnailerState>,
     path: String,
 ) -> Result<PlaybackSession, MediaError> {
+    thumbnailer.cancel_active();
     let session = scanner::scan_folder(Path::new(&path))?;
-    grant_session_scope(&scope, &session);
+    apply_session_scope(&scope, &session);
     Ok(session)
 }
 
@@ -40,10 +42,12 @@ pub fn open_folder(
 #[specta::specta]
 pub fn open_path(
     scope: State<'_, AuthorizedMediaScope>,
+    thumbnailer: State<'_, ThumbnailerState>,
     path: String,
 ) -> Result<PlaybackSession, MediaError> {
+    thumbnailer.cancel_active();
     let session = scanner::scan_any_path(Path::new(&path))?;
-    grant_session_scope(&scope, &session);
+    apply_session_scope(&scope, &session);
     Ok(session)
 }
 

@@ -12,11 +12,6 @@ export type PreviewFrameListener = (canvas: HTMLCanvasElement, bucketTime: numbe
 
 type JobKind = "user" | "prewarm";
 
-interface VideoWithRVFC extends HTMLVideoElement {
-  requestVideoFrameCallback?: (cb: () => void) => number;
-  cancelVideoFrameCallback?: (handle: number) => void;
-}
-
 export interface FrameLookupResult {
   readonly frame: HTMLCanvasElement;
   readonly bucket: number;
@@ -33,7 +28,7 @@ export interface FrameLookupResult {
  * 4. Decoder Yielding while main video is scrubbing.
  */
 export class LocalMediaPreviewEngine {
-  private readonly video: VideoWithRVFC;
+  private readonly video: HTMLVideoElement;
   private readonly cache = new Map<number, HTMLCanvasElement>();
   private readonly listeners = new Set<PreviewFrameListener>();
   private readonly width: number;
@@ -68,7 +63,7 @@ export class LocalMediaPreviewEngine {
     this.height = height;
     this.maxEntries = maxEntries;
 
-    this.video = document.createElement("video") as VideoWithRVFC;
+    this.video = document.createElement("video");
     this.video.muted = true;
     this.video.playsInline = true;
     this.video.preload = "metadata";

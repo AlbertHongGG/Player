@@ -8,6 +8,7 @@ pub use commands::create_builder;
 use media::protocol::handle_media_request;
 use media::scope::AuthorizedMediaScope;
 use media::thumbnailer::ThumbnailerState;
+use tauri::{Manager, RunEvent};
 
 pub fn run() {
     let builder = commands::create_builder();
@@ -15,7 +16,7 @@ pub fn run() {
     let protocol_scope = scope.clone();
     let thumbnailer = ThumbnailerState::new();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(scope)
         .manage(thumbnailer)
         .register_asynchronous_uri_scheme_protocol("media", move |_ctx, request, responder| {
@@ -23,6 +24,12 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            app_handle.state::<ThumbnailerState>().cancel_active();
+        }
+    });
 }

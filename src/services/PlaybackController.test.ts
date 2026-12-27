@@ -149,6 +149,33 @@ describe("PlaybackController", () => {
     expect(useVideoStore.getState().initialSeekTime).toBeNull();
   });
 
+  it("ignores stale async openFolder responses when user switches rapidly", async () => {
+    let resolveSlow!: (v: { status: "ok"; data: PlaybackSession }) => void;
+    const slowPromise = new Promise<{ status: "ok"; data: PlaybackSession }>((res) => {
+      resolveSlow = res;
+    });
+
+    const controller = new PlaybackController({
+      openFolderCmd: vi.fn((path: string) =>
+        path === folderA.rootPath
+          ? slowPromise
+          : Promise.resolve({ status: "ok" as const, data: folderB })
+      ),
+      toMediaSrc: (p) => `media://${p}`,
+    });
+
+    const pA = controller.openFolder(folderA.rootPath);
+    const pB = controller.openFolder(folderB.rootPath);
+
+    expect(await pB).toBe(true);
+    expect(useSessionStore.getState().session?.rootPath).toBe(folderB.rootPath);
+
+    // Now the older slow request resolves — it must be discarded!
+    resolveSlow({ status: "ok", data: folderA });
+    expect(await pA).toBe(false);
+    expect(useSessionStore.getState().session?.rootPath).toBe(folderB.rootPath);
+  });
+
   it("handles errors gracefully without crashing", async () => {
     const controller = new PlaybackController({
       openFolderCmd: vi.fn(async () => ({

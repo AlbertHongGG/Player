@@ -3,56 +3,56 @@ import { useVideoStore } from "../store/videoStore";
 import { useUiStore } from "../store/uiStore";
 
 export function useImmersiveHover(): void {
-  const { isPlaying, isFullscreen } = useVideoStore();
-  const { isImmersive, setIsNearTop, setIsNearBottom, setIsCursorHidden } = useUiStore();
+  const isPlaying = useVideoStore((s) => s.isPlaying);
+  const isFullscreen = useVideoStore((s) => s.isFullscreen);
+  const isImmersive = useUiStore((s) => s.isImmersive);
 
   const idleTimerRef = useRef<number | null>(null);
 
   const resetIdleTimer = useCallback(() => {
-    setIsCursorHidden(false);
+    const ui = useUiStore.getState();
+    ui.setIsCursorHidden(false);
     if (idleTimerRef.current !== null) {
       window.clearTimeout(idleTimerRef.current);
     }
-    // Auto-hide cursor when video is actively playing and in immersive or fullscreen mode
     if (isPlaying && (isImmersive || isFullscreen)) {
       idleTimerRef.current = window.setTimeout(() => {
         const uiState = useUiStore.getState();
-        // If user is actively hovering on the TitleBar or VideoControls, keep them visible
         if (!uiState.isTopHovered && !uiState.isBottomHovered) {
-          setIsCursorHidden(true);
-          setIsNearTop(false);
-          setIsNearBottom(false);
+          uiState.setIsCursorHidden(true);
+          uiState.setIsNearTop(false);
+          uiState.setIsNearBottom(false);
         }
       }, 2500);
     }
-  }, [isPlaying, isImmersive, isFullscreen, setIsCursorHidden, setIsNearTop, setIsNearBottom]);
+  }, [isPlaying, isImmersive, isFullscreen]);
 
   useEffect(() => {
+    const ui = useUiStore.getState();
     if (!isImmersive && !isFullscreen) {
-      setIsNearTop(false);
-      setIsNearBottom(false);
-      setIsCursorHidden(false);
+      ui.setIsNearTop(false);
+      ui.setIsNearBottom(false);
+      ui.setIsCursorHidden(false);
       return;
     }
 
     const handleMouseMove = (e: MouseEvent) => {
-      // Expanded proximity zones: top TitleBar (48px + ~52px buffer), bottom VideoControls (72px + ~58px buffer)
       const topBoundary = 100;
       const bottomBoundary = window.innerHeight - 130;
 
-      const isSidebarOpen = useUiStore.getState().isSidebarOpen;
-      const isInsideSidebar = isSidebarOpen && e.clientX >= window.innerWidth - 340;
+      const uiState = useUiStore.getState();
+      const isInsideSidebar = uiState.isSidebarOpen && e.clientX >= window.innerWidth - 340;
 
-      // When mouse is inside the playlist sidebar on the right, DO NOT trigger bottom controls
-      setIsNearTop(e.clientY <= topBoundary && !isInsideSidebar);
-      setIsNearBottom(e.clientY >= bottomBoundary && !isInsideSidebar);
+      uiState.setIsNearTop(e.clientY <= topBoundary && !isInsideSidebar);
+      uiState.setIsNearBottom(e.clientY >= bottomBoundary && !isInsideSidebar);
       resetIdleTimer();
     };
 
     const handleMouseLeave = () => {
-      setIsNearTop(false);
-      setIsNearBottom(false);
-      setIsCursorHidden(true);
+      const uiState = useUiStore.getState();
+      uiState.setIsNearTop(false);
+      uiState.setIsNearBottom(false);
+      uiState.setIsCursorHidden(true);
     };
 
     window.addEventListener("mousemove", handleMouseMove);
@@ -67,5 +67,5 @@ export function useImmersiveHover(): void {
         window.clearTimeout(idleTimerRef.current);
       }
     };
-  }, [isImmersive, isFullscreen, resetIdleTimer, setIsNearTop, setIsNearBottom, setIsCursorHidden]);
+  }, [isImmersive, isFullscreen, resetIdleTimer]);
 }

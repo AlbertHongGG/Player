@@ -17,6 +17,7 @@ import { toMediaProtocolUrl } from "./mediaUri";
 import { getHistoryItemSync, useHistoryStore } from "../store/historyStore";
 import { useNotifyStore } from "../store/notifyStore";
 import { selectActiveItem, useSessionStore } from "../store/sessionStore";
+import { useSettingsStore } from "../store/settingsStore";
 import { useUiStore } from "../store/uiStore";
 import { useVideoStore } from "../store/videoStore";
 import { formatTime } from "../utils/time";
@@ -66,6 +67,7 @@ const defaultDeps: PlaybackControllerDeps = {
  */
 export class PlaybackController {
   private readonly deps: PlaybackControllerDeps;
+  private loadSessionSeq = 0;
   private spriteRequestSeq = 0;
 
   constructor(deps: Partial<PlaybackControllerDeps> = {}) {
@@ -134,6 +136,8 @@ export class PlaybackController {
     >,
     options?: OpenSessionOptions
   ): Promise<boolean> {
+    const reqSeq = ++this.loadSessionSeq;
+
     // Capture the outgoing video's exact timestamp BEFORE any async switch or store mutation.
     this.flushCurrentProgress();
 
@@ -145,6 +149,9 @@ export class PlaybackController {
 
     try {
       const result = await loader();
+      // Discard stale response if user already triggered a newer openFile/openFolder request.
+      if (reqSeq !== this.loadSessionSeq) return false;
+
       if (result.status === "error") {
         const message = formatMediaError(result.error);
         sessionStore.setError(message);
@@ -159,6 +166,7 @@ export class PlaybackController {
       sessionStore.setIsLoading(false);
       return true;
     } catch (err) {
+      if (reqSeq !== this.loadSessionSeq) return false;
       const message = `開啟媒體失敗：${String(err)}`;
       sessionStore.setError(message);
       sessionStore.setIsLoading(false);
@@ -246,6 +254,7 @@ export class PlaybackController {
   }
 
   public async requestPreviewSprite(filePath: string, duration: number): Promise<void> {
+    if (!useSettingsStore.getState().enableTimelineHoverPreview) return;
     if (!filePath || !Number.isFinite(duration) || duration <= 0) return;
 
     const seq = ++this.spriteRequestSeq;
@@ -290,6 +299,7 @@ export class PlaybackController {
   }
 
   public closeSession(): void {
+    this.loadSessionSeq++;
     this.flushCurrentProgress();
     this.spriteRequestSeq++;
     useSessionStore.getState().clear();

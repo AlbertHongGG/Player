@@ -9,7 +9,8 @@ import { useGlobalHotkeys } from "./hooks/useGlobalHotkeys";
 import { useFileDrop } from "./hooks/useFileDrop";
 
 function App() {
-  const { isImmersive, isCursorHidden } = useUiStore();
+  const isImmersive = useUiStore((s) => s.isImmersive);
+  const isCursorHidden = useUiStore((s) => s.isCursorHidden);
   useImmersiveHover();
   useGlobalHotkeys();
   useFileDrop();

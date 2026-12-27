@@ -14,6 +14,7 @@ pub const TILE_WIDTH: u32 = 160;
 pub const TILE_HEIGHT: u32 = 90;
 pub const SPRITE_COLUMNS: u32 = 10;
 const MAX_TILES: u32 = 100;
+const MAX_CACHED_SPRITES: usize = 150;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -207,6 +208,8 @@ impl ThumbnailerState {
             format!("Finalize sprite cache failed: {}", e)
         })?;
 
+        prune_cache_dir(cache_dir, MAX_CACHED_SPRITES);
+
         Ok(Some(sprite))
     }
 
@@ -276,9 +279,46 @@ pub fn build_tmp_cache_path(cache_file: &Path) -> PathBuf {
     cache_file.with_file_name(format!("{}.tmp.jpg", stem))
 }
 
+/// Removes the oldest cached sprite JPEGs when cache directory exceeds `max_entries`.
+pub fn prune_cache_dir(cache_dir: &Path, max_entries: usize) {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, std::time::SystemTime)> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.eq_ignore_ascii_case("jpg"))
+                    .unwrap_or(false)
+        })
+        .map(|p| {
+            let mtime = fs::metadata(&p)
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            (p, mtime)
+        })
+        .collect();
+
+    if files.len() <= max_entries {
+        return;
+    }
+
+    // Oldest first
+    files.sort_by_key(|(_, mtime)| *mtime);
+    let to_remove = files.len() - max_entries;
+    for (path, _) in files.into_iter().take(to_remove) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
+    use tempfile::tempdir;
 
     #[test]
     fn computes_bounded_sprite_layout() {
@@ -300,5 +340,16 @@ mod tests {
             Path::new("C:/cache/sprite_0123456789abcdef.tmp.jpg")
         );
         assert_eq!(tmp_path.extension().and_then(|e| e.to_str()), Some("jpg"));
+    }
+
+    #[test]
+    fn prunes_excess_cached_sprites() {
+        let dir = tempdir().unwrap();
+        for i in 0..5 {
+            File::create(dir.path().join(format!("sprite_{}.jpg", i))).unwrap();
+        }
+        prune_cache_dir(dir.path(), 3);
+        let remaining = fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(remaining, 3);
     }
 }
