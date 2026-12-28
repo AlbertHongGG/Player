@@ -7,7 +7,16 @@ export const commands = {
 	openFile: (path: string) => typedError<PlaybackSession, MediaError>(__TAURI_INVOKE("open_file", { path })),
 	openFolder: (path: string) => typedError<PlaybackSession, MediaError>(__TAURI_INVOKE("open_folder", { path })),
 	openPath: (path: string) => typedError<PlaybackSession, MediaError>(__TAURI_INVOKE("open_path", { path })),
-	generatePreviewSprite: (filePath: string, duration: number) => typedError<PreviewSprite | null, MediaError>(__TAURI_INVOKE("generate_preview_sprite", { filePath, duration })),
+	generatePreviewSprite: (filePath: string, duration: number | null) => typedError<{
+	spritePath: string,
+	tileWidth: number,
+	tileHeight: number,
+	columns: number,
+	rows: number,
+	intervalSeconds: number | null,
+	totalTiles: number,
+} | null, MediaError>(__TAURI_INVOKE("generate_preview_sprite", { filePath, duration })),
+	openSettingsWindow: () => typedError<null, string>(__TAURI_INVOKE("open_settings_window")),
 };
 
 /* Types */
@@ -59,3 +68,4 @@ async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; dat
         return { status: "error", error: e as any };
     }
 }
+

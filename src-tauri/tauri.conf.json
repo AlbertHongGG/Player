@@ -10,19 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Player",
-        "width": 1200,
-        "height": 800,
-        "decorations": false,
-        "transparent": true,
-        "resizable": true,
-        "minWidth": 640,
-        "minHeight": 400,
-        "additionalBrowserArgs": "--disable-features=AudioServiceOutOfProcess,AudioServiceSandbox"
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

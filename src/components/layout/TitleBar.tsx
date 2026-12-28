@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { WebviewWindow, getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { Minus, Square, X, Maximize, Settings, PanelRightClose, PanelRightOpen, PictureInPicture2 } from "lucide-react";
+import { commands } from "../../types/bindings";
 import { Tooltip } from "../ui/Tooltip";
 import { ImportMenu } from "../ui/ImportMenu";
 import { useUiStore } from "../../store/uiStore";
@@ -59,33 +59,9 @@ export const TitleBar: React.FC = () => {
   const handleClose = () => appWindow.close();
 
   const handleOpenSettings = async () => {
-    try {
-      const windows = await getAllWebviewWindows();
-      const existingWindow = windows.find((w) => w.label === "settings");
-
-      if (existingWindow) {
-        await existingWindow.setFocus();
-      } else {
-        const webview = new WebviewWindow("settings", {
-          url: "/#/settings",
-          title: "Settings",
-          width: 600,
-          height: 700,
-          decorations: false,
-          transparent: true,
-          resizable: true,
-          minWidth: 350,
-          minHeight: 500,
-        });
-
-        webview.once("tauri://error", function (e) {
-          console.error("Error creating settings window", e);
-          show("Failed to open settings window. Check permissions.", "error");
-        });
-      }
-    } catch (e) {
-      console.error("Failed to check windows or create window", e);
-      show("Failed to open settings window.", "error");
+    const res = await commands.openSettingsWindow();
+    if (res.status === "error") {
+      show(`無法開啟設定視窗：${res.error}`, "error");
     }
   };
 

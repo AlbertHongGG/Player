@@ -2,10 +2,17 @@ import React from "react";
 import { useSettingsStore } from "../../store/settingsStore";
 import { SettingSection } from "../settings/SettingSection";
 import { SettingRow } from "../settings/SettingRow";
-import { SettingToggle } from "../settings/SettingControls";
+import { Toggle } from "../ui/Toggle";
 
 export const SettingsPanel: React.FC = () => {
-  const store = useSettingsStore();
+  const autoPlayNext = useSettingsStore((s) => s.autoPlayNext);
+  const setAutoPlayNext = useSettingsStore((s) => s.setAutoPlayNext);
+  const defaultImmersive = useSettingsStore((s) => s.defaultImmersive);
+  const setDefaultImmersive = useSettingsStore((s) => s.setDefaultImmersive);
+  const showTooltips = useSettingsStore((s) => s.showTooltips);
+  const setShowTooltips = useSettingsStore((s) => s.setShowTooltips);
+  const enableTimelineHoverPreview = useSettingsStore((s) => s.enableTimelineHoverPreview);
+  const setEnableTimelineHoverPreview = useSettingsStore((s) => s.setEnableTimelineHoverPreview);
 
   return (
     <div className="w-full h-full p-8 text-white overflow-y-auto custom-scrollbar bg-[#0f0f0f]">
@@ -16,40 +23,27 @@ export const SettingsPanel: React.FC = () => {
               label="Auto-Play Next"
               description="Automatically start next video in folder."
             >
-              <SettingToggle
-                settingKey="autoPlayNext"
-                checked={store.autoPlayNext}
-                setter={store.setAutoPlayNext}
-              />
+              <Toggle checked={autoPlayNext} onChange={setAutoPlayNext} />
             </SettingRow>
             <SettingRow
               label="Default Immersive"
               description="Start in borderless cinema canvas."
             >
-              <SettingToggle
-                settingKey="defaultImmersive"
-                checked={store.defaultImmersive}
-                setter={store.setDefaultImmersive}
-              />
+              <Toggle checked={defaultImmersive} onChange={setDefaultImmersive} />
             </SettingRow>
             <SettingRow
               label="Show Tooltips"
               description="Display hover hints on controls."
             >
-              <SettingToggle
-                settingKey="showTooltips"
-                checked={store.showTooltips}
-                setter={store.setShowTooltips}
-              />
+              <Toggle checked={showTooltips} onChange={setShowTooltips} />
             </SettingRow>
             <SettingRow
               label="Timeline Preview"
               description="Show video thumbnail on progress bar hover."
             >
-              <SettingToggle
-                settingKey="enableTimelineHoverPreview"
-                checked={store.enableTimelineHoverPreview}
-                setter={store.setEnableTimelineHoverPreview}
+              <Toggle
+                checked={enableTimelineHoverPreview}
+                onChange={setEnableTimelineHoverPreview}
               />
             </SettingRow>
           </SettingSection>
