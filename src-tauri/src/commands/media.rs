@@ -14,39 +14,51 @@ fn apply_session_scope(scope: &AuthorizedMediaScope, session: &PlaybackSession) 
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_file(
+pub async fn open_file(
     scope: State<'_, AuthorizedMediaScope>,
     thumbnailer: State<'_, ThumbnailerState>,
     path: String,
 ) -> Result<PlaybackSession, MediaError> {
     thumbnailer.cancel_active();
-    let session = scanner::inspect_single_file(Path::new(&path))?;
+    let session = tauri::async_runtime::spawn_blocking(move || {
+        scanner::inspect_single_file(Path::new(&path))
+    })
+    .await
+    .map_err(|e| MediaError::IoError(e.to_string()))??;
     apply_session_scope(&scope, &session);
     Ok(session)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_folder(
+pub async fn open_folder(
     scope: State<'_, AuthorizedMediaScope>,
     thumbnailer: State<'_, ThumbnailerState>,
     path: String,
 ) -> Result<PlaybackSession, MediaError> {
     thumbnailer.cancel_active();
-    let session = scanner::scan_folder(Path::new(&path))?;
+    let session = tauri::async_runtime::spawn_blocking(move || {
+        scanner::scan_folder(Path::new(&path))
+    })
+    .await
+    .map_err(|e| MediaError::IoError(e.to_string()))??;
     apply_session_scope(&scope, &session);
     Ok(session)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_path(
+pub async fn open_path(
     scope: State<'_, AuthorizedMediaScope>,
     thumbnailer: State<'_, ThumbnailerState>,
     path: String,
 ) -> Result<PlaybackSession, MediaError> {
     thumbnailer.cancel_active();
-    let session = scanner::scan_any_path(Path::new(&path))?;
+    let session = tauri::async_runtime::spawn_blocking(move || {
+        scanner::scan_any_path(Path::new(&path))
+    })
+    .await
+    .map_err(|e| MediaError::IoError(e.to_string()))??;
     apply_session_scope(&scope, &session);
     Ok(session)
 }

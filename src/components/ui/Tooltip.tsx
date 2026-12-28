@@ -7,6 +7,7 @@ interface TooltipProps {
   content: string;
   position?: "top" | "bottom" | "left" | "right";
   delayDuration?: number;
+  disabled?: boolean;
 }
 
 export const Tooltip: React.FC<TooltipProps> = ({
@@ -14,12 +15,12 @@ export const Tooltip: React.FC<TooltipProps> = ({
   content,
   position = "top",
   delayDuration,
+  disabled = false,
 }) => {
   const showTooltips = useSettingsStore((state) => state.showTooltips);
 
-  // Transparent Proxy: When tooltips are disabled, bypass Radix UI completely
-  // (0 DOM portal nodes, 0 event listeners, 0 ghost popups)
-  if (!showTooltips) {
+  // Transparent Proxy: When tooltips are disabled globally or locally, bypass Radix UI completely
+  if (!showTooltips || disabled) {
     return <>{children}</>;
   }
 

@@ -55,7 +55,7 @@ export const ImportMenu: React.FC<ImportMenuProps> = ({ onOpenChange }) => {
 
   return (
     <div ref={containerRef} className="relative">
-      <Tooltip content="匯入媒體" position="bottom">
+      <Tooltip content="Import Media" position="bottom" disabled={isOpen}>
         <button
           type="button"
           onClick={() => setOpen(!isOpen)}
@@ -80,7 +80,7 @@ export const ImportMenu: React.FC<ImportMenuProps> = ({ onOpenChange }) => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.96 }}
             transition={{ duration: 0.12, ease: "easeOut" }}
-            className="absolute right-0 top-full mt-2 w-52 p-1.5 rounded-xl bg-[#141414]/95 backdrop-blur-xl border border-white/10 shadow-2xl z-50 select-none"
+            className="absolute right-0 top-full mt-2 w-56 p-1.5 rounded-xl bg-[#141414]/95 backdrop-blur-xl border border-white/10 shadow-2xl z-50 select-none"
           >
             <button
               type="button"
@@ -90,7 +90,7 @@ export const ImportMenu: React.FC<ImportMenuProps> = ({ onOpenChange }) => {
             >
               <span className="flex items-center gap-2">
                 <FolderOpen size={14} className="text-[#facc15]" />
-                <span>匯入資料夾</span>
+                <span>Import Folder</span>
               </span>
               <span className="text-[10px] font-mono text-gray-500">Ctrl+Shift+O</span>
             </button>
@@ -103,7 +103,7 @@ export const ImportMenu: React.FC<ImportMenuProps> = ({ onOpenChange }) => {
             >
               <span className="flex items-center gap-2">
                 <FileVideo size={14} className="text-gray-300" />
-                <span>開啟影片檔案</span>
+                <span>Open Video File</span>
               </span>
               <span className="text-[10px] font-mono text-gray-500">Ctrl+O</span>
             </button>
